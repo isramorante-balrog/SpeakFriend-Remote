@@ -145,6 +145,8 @@ test('files copied on a remote computer cannot choose where they land', async ()
   await p.clean();
   expect((await expand(put)).length).toBe(0);
   const { pathToFileURL } = await import('node:url');
+  writeFileSync(path.join(dest, 'an\u0303o'), '');
+  expect((await expand(pathToFileURL(path.join(dest, 'an\u0303o')).href))[0]!.file.name).toBe('a\u00f1o');
   expect((await expand(pathToFileURL(root).href)).map(x => [x.file.path, x.file.name, !!x.file.isDirectory])).toEqual([[undefined, 'shared', true], ['shared', 'a.txt', false], ['shared', 'sub', true]]);
 });
 

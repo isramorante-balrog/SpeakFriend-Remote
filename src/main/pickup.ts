@@ -19,7 +19,8 @@ export async function expand(uris: string, max = 20000): Promise<{ at: string; f
   const walk = async (at: string, dir: string): Promise<void> => {
     const st = await fs.stat(at).catch(() => null);
     if (!st || !(st.isFile() || st.isDirectory()) || out.length >= max) return;
-    const name = path.basename(at);
+    // macOS may split the accents from their letters, and other systems would show that name differently.
+    const name = path.basename(at).normalize('NFC');
     out.push({ at, file: { name, path: dir || undefined, size: st.isDirectory() ? 0 : st.size, lastModified: Math.round(st.mtimeMs), isDirectory: st.isDirectory() } });
     // A link to a folder above would never end.
     if (st.isDirectory() && dir.split('\\').length < 40 && !(dir && (await fs.lstat(at)).isSymbolicLink())) for (const n of await fs.readdir(at).catch(() => [])) await walk(path.join(at, n), dir ? `${dir}\\${name}` : name);

@@ -223,7 +223,8 @@ export class Drives {
     const cut = Math.max(query.lastIndexOf('\\'), query.lastIndexOf('/'));
     const match = matcher(query.slice(cut + 1)), at = await this.locate(root, query.slice(0, Math.max(0, cut)));
     if (!at.stat) throw new Status(ST.PATH_NOT_FOUND);
-    const names = (await fs.readdir(at.path)).filter(match), out: DriveFile[] = [];
+    // macOS finds a file by either form of its accents, and Windows expects the composed one.
+    const names = (await fs.readdir(at.path)).map(n => process.platform === 'darwin' ? n.normalize('NFC') : n).filter(match), out: DriveFile[] = [];
     if (match('.')) { const d = this.describe(at.stat); out.push({ ...d, name: '.' }, { ...d, name: '..' }); }
     const found = new Array<DriveFile | null>(names.length).fill(null);
     let next = 0;

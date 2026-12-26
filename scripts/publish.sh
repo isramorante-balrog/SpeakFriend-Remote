@@ -7,8 +7,12 @@ node scripts/release-notes.mjs "$tag" > "$work/notes.md"
 if body=$(gh release view "$tag" --json body --jq .body 2>/dev/null); then
   [ -n "$body" ] || gh release edit "$tag" --notes-file "$work/notes.md"
 else
-  gh release create "$tag" --title "RDP Manager Pro ${tag#v}" --notes-file "$work/notes.md"
+  gh release create "$tag" --title "SpeakFriend Remote ${tag#v}" --notes-file "$work/notes.md"
 fi
+# Versions up to 1.2 look for their update under the previous name of the app. Nobody had the macOS files with automatic updates.
+for f in "$dir"/SpeakFriend-Remote-*{-win-*.exe,.AppImage,.deb}; do
+  if [ -f "$f" ]; then cp "$f" "$dir/RDP-Manager-Pro-${f##*/SpeakFriend-Remote-}"; fi
+done
 gh release upload "$tag" "$dir"/* --clobber
 # The list goes last and keeps what other systems added before.
 (cd "$dir" && sha256sum -- *) > "$work/new"

@@ -1,6 +1,6 @@
 appId: com.rdpmanagerpro.app
-productName: RDP Manager Pro
-copyright: Copyright © 2026 RDP Manager Pro contributors
+productName: SpeakFriend Remote
+copyright: Copyright © 2026 SpeakFriend Remote contributors
 directories: { output: release, buildResources: build }
 files:
   - dist/**
@@ -23,7 +23,7 @@ electronFuses:
   enableNodeOptionsEnvironmentVariable: false
   enableNodeCliInspectArguments: false
   onlyLoadAppFromAsar: true
-artifactName: RDP-Manager-Pro-${version}-${os}-${arch}.${ext}
+artifactName: SpeakFriend-Remote-${version}-${os}-${arch}.${ext}
 publish: null
 win:
   target:

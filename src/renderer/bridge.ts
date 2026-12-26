@@ -71,7 +71,7 @@ const ES: [RegExp, string][] = [
   [/list of fingerprints/, 'No se pudo leer la lista de huellas de la versión nueva.'],
   [/^The download failed \((\d+)\)/, 'La descarga falló (error $1).'],
   [/pkexec|Not authorized|Request dismissed/, 'La instalación necesita la contraseña de administrador.'],
-  [/^The app is not running$/, 'RDP Manager Pro no está abierto.'],
+  [/^The app is not running$/, 'SpeakFriend Remote no está abierto.'],
   [/uses an RD Gateway/, 'Esta conexión usa RD Gateway: ábrela con el cliente nativo o llega a ella con un salto SSH.'],
 ];
 export function explain(e: unknown): string {

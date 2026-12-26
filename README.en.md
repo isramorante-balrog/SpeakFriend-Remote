@@ -1,4 +1,4 @@
-# RDP Manager Pro
+# SpeakFriend Remote
 
 All your remote connections in one window. Free, open source, no session limits. [Español](README.md)
 
@@ -29,7 +29,7 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Install
 
-Get the file for your system from [Releases](https://github.com/isramorante-balrog/rdp-manager-pro/releases/latest). Builds are **not signed** with a commercial certificate, so Windows SmartScreen and macOS Gatekeeper will warn the first time. Compare the file with `SHA256SUMS.txt` before you allow it. On Ubuntu and Debian prefer the `.deb`.
+Get the file for your system from [Releases](https://github.com/isramorante-balrog/SpeakFriend-Remote/releases/latest). Builds are **not signed** with a commercial certificate, so Windows SmartScreen and macOS Gatekeeper will warn the first time. Compare the file with `SHA256SUMS.txt` before you allow it. On Ubuntu and Debian prefer the `.deb`.
 
 ## Known limits
 
@@ -45,3 +45,5 @@ From 1.2.0 the app updates itself when you approve it: *Update* appears in the t
 `npm ci`, then `npm start`. `npm run check` runs types, lint and unit tests; `npm run test:e2e` drives the real app; `npm run dist` builds installers.
 
 [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Security](SECURITY.md)
+
+It was called RDP Manager Pro until version 1.2.

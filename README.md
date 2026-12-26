@@ -1,6 +1,6 @@
 <p align="center"><img src="build/icon.png" width="96" alt=""></p>
-<h1 align="center">RDP Manager Pro</h1>
-<p align="center">Todas tus conexiones remotas en una sola ventana. Gratis, de código abierto y sin límites de sesiones.<br><a href="README.en.md">English</a> · <a href="https://github.com/isramorante-balrog/rdp-manager-pro/releases/latest">Descargar</a> · <a href="docs/RUNBOOK.md">Runbook</a> · <a href="SECURITY.md">Seguridad</a></p>
+<h1 align="center">SpeakFriend Remote</h1>
+<p align="center">Todas tus conexiones remotas en una sola ventana. Gratis, de código abierto y sin límites de sesiones.<br><a href="README.en.md">English</a> · <a href="https://github.com/isramorante-balrog/SpeakFriend-Remote/releases/latest">Descargar</a> · <a href="docs/RUNBOOK.md">Runbook</a> · <a href="SECURITY.md">Seguridad</a></p>
 
 ![Cuatro sesiones a la vez: SSH, RDP, SFTP y VNC](docs/img/sesiones.png)
 
@@ -38,7 +38,7 @@ Consulta los cambios de cada versión en [CHANGELOG.md](CHANGELOG.md).
 
 ## Instalación
 
-Descarga el archivo de tu sistema en [Releases](https://github.com/isramorante-balrog/rdp-manager-pro/releases/latest).
+Descarga el archivo de tu sistema en [Releases](https://github.com/isramorante-balrog/SpeakFriend-Remote/releases/latest).
 
 | Sistema | Archivo |
 |---|---|
@@ -62,7 +62,7 @@ Datos de las ediciones gratuitas, consultados en diciembre de 2026.
 | Remote Desktop Manager Free | Sin integración con gestores de contraseñas ni estado de conexión en tiempo real, entre otras funciones [[2]](https://docs.devolutions.net/rdm/overview-of-devolutions-rdm/compare-editions) |
 | Termius Starter | Sincronización y registros de sesión son de pago [[3]](https://termius.com/pricing) |
 | mRemoteNG | Gratis y abierto; solo Windows [[1]](https://thebackroomtech.com/best-remote-connection-managers-sysadmins-ssh-rdp-vnc/) |
-| **RDP Manager Pro** | Sin límite de conexiones, credenciales, sesiones ni túneles; Windows, macOS y Linux |
+| **SpeakFriend Remote** | Sin límite de conexiones, credenciales, sesiones ni túneles; Windows, macOS y Linux |
 
 [electerm](https://github.com/electerm/electerm) es otra opción abierta muy completa. Aquí el énfasis está en la bóveda cifrada, la verificación de certificados RDP antes de enviar la contraseña y la herencia de accesos.
 
@@ -70,7 +70,7 @@ Datos de las ediciones gratuitas, consultados en diciembre de 2026.
 
 - El RDP integrado no tiene sonido, no comparte unidades ni impresoras y no usa RD Gateway. Para eso, el botón *Abrir con el cliente nativo* usa mstsc, FreeRDP o Windows App.
 - FTP y FTPS no pasan por un salto SSH.
-- El RDP se ha probado con xrdp y con FreeRDP (NLA). Falta una prueba documentada contra Windows Server; si algo falla, [abre un reporte](https://github.com/isramorante-balrog/rdp-manager-pro/issues).
+- El RDP se ha probado con xrdp y con FreeRDP (NLA). Falta una prueba documentada contra Windows Server; si algo falla, [abre un reporte](https://github.com/isramorante-balrog/SpeakFriend-Remote/issues).
 - No hay permisos por usuario ni auditoría centralizada para equipos.
 
 ## Desarrollo
@@ -87,3 +87,5 @@ npm run dist      # instaladores en release/
 Electron, TypeScript y React, con [IronRDP](https://github.com/Devolutions/IronRDP), [noVNC](https://github.com/novnc/noVNC), [xterm.js](https://xtermjs.org), [ssh2](https://github.com/mscdex/ssh2) y [basic-ftp](https://github.com/patrickjuchli/basic-ftp). Consulta [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Licencia [MIT](LICENSE). Componentes de terceros en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Proyecto independiente, sin relación con Microsoft ni con los productos mencionados.
+
+Hasta la versión 1.2 se llamó RDP Manager Pro.

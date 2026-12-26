@@ -44,7 +44,7 @@ function open(): void {
         if (m['token']) localStorage.setItem(KEY, m['token'] as string);
         inside = was = true; cover?.remove(); cover = null;
         for (const q of queue.splice(0)) send(q);
-      } else if (m['pin']) screen(T('Confirma en la aplicación', 'Confirm in the app'), T('RDP Manager Pro te está preguntando si dejas entrar a este navegador. Comprueba que muestre este número:', 'RDP Manager Pro is asking whether to let this browser in. Check that it shows this number:'), m['pin'] as string);
+      } else if (m['pin']) screen(T('Confirma en la aplicación', 'Confirm in the app'), T('SpeakFriend Remote te está preguntando si dejas entrar a este navegador. Comprueba que muestre este número:', 'SpeakFriend Remote is asking whether to let this browser in. Check that it shows this number:'), m['pin'] as string);
       else screen(T('Este navegador aún no tiene acceso', 'This browser has no access yet'), m['denied'] ? T('La solicitud no se aprobó.', 'The request was not approved.') : m['busy'] ? T('Ya hay otra solicitud esperando respuesta en la aplicación.', 'Another request is already waiting in the app.') : T('Pide acceso y apruébalo en la aplicación. Solo hace falta una vez por navegador.', 'Ask for access and approve it in the app. This is needed once per browser.'), undefined, askFor);
     } else if ('ev' in m) for (const f of listeners.get(m['ev'] as string) ?? []) f(...m['args'] as unknown[]);
     else { const id = m['id'] as number; waiting.get(id)?.(m as unknown as Res); waiting.delete(id); }
@@ -54,7 +54,7 @@ function open(): void {
     for (const f of waiting.values()) if (was) f({ ok: false, error: 'The app is not running' });
     if (was) waiting.clear();
     if (e.code === 4001) screen(T('El acceso de este navegador se cerró', 'Access from this browser was turned off'), T('Vuelve a abrirlo desde la aplicación si lo necesitas.', 'Open it again from the app if you need it.'));
-    else screen(T('RDP Manager Pro no está abierto', 'RDP Manager Pro is not running'), T('Ábrelo en este equipo. Esta página se conectará sola.', 'Open it on this computer. This page will connect by itself.'));
+    else screen(T('SpeakFriend Remote no está abierto', 'SpeakFriend Remote is not running'), T('Ábrelo en este equipo. Esta página se conectará sola.', 'Open it on this computer. This page will connect by itself.'));
     const again = () => fetch('./index.html', { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(); if (was) location.reload(); else open(); }).catch(() => setTimeout(again, 2000));
     setTimeout(again, 1500);
   };

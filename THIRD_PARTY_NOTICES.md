@@ -1,6 +1,6 @@
 # Third-party notices
 
-RDP Manager Pro is MIT licensed and includes the components below, each under its own license.
+SpeakFriend Remote is MIT licensed and includes the components below, each under its own license.
 Electron and Chromium ship their notices next to the program (LICENSE.electron.txt, LICENSES.chromium.html).
 noVNC is used unmodified under MPL-2.0; its source is at https://github.com/novnc/noVNC.
 The RDP engine is IronRDP by Devolutions (https://github.com/Devolutions/IronRDP, MIT or Apache-2.0), in the WebAssembly build published as ironrdp-wasm.

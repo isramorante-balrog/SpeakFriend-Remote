@@ -32,19 +32,39 @@ jobs:
           sudo apt-get update && sudo apt-get install -y libfuse2
           npx electron-builder --linux AppImage --x64 --publish never -c.compression=store -c.extraMetadata.version=0.0.1 -c.directories.output=release-old
           xvfb-run -a npm run test:update -- "$(ls $PWD/release-old/*.AppImage)" "$(ls $PWD/release/*.AppImage)"
+          # From the last version with the previous name, which asks for a file with that name.
+          v=$(node -p "require('./package.json').version")
+          curl -fsSL -o old.AppImage https://github.com/isramorante-balrog/rdp-manager-pro/releases/download/v1.2.0/RDP-Manager-Pro-1.2.0-linux-x86_64.AppImage && chmod +x old.AppImage
+          cp release/*.AppImage "$RUNNER_TEMP/RDP-Manager-Pro-$v-linux-x86_64.AppImage"
+          xvfb-run -a npm run test:update -- "$PWD/old.AppImage" "$RUNNER_TEMP/RDP-Manager-Pro-$v-linux-x86_64.AppImage"
       - name: Check the automatic update (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           npx electron-builder --win nsis --x64 --publish never '-c.compression=store' '-c.extraMetadata.version=0.0.1' '-c.directories.output=release-old'
           Start-Process (Get-Item release-old/*win-x64.exe) -ArgumentList '/S' -Wait
-          $Exe = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter 'RDP Manager Pro.exe' | Select-Object -First 1
+          $Exe = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter 'SpeakFriend Remote.exe' | Select-Object -First 1
           npm run test:update -- $Exe.FullName (Get-Item release/*win-x64.exe).FullName
+          if ($LASTEXITCODE) { exit 1 }
+          # From the last version with the previous name, which asks for a file with that name.
+          $Version = node -p "require('./package.json').version"
+          Start-Process (Get-ChildItem $Exe.DirectoryName -Filter 'Uninstall*.exe') -ArgumentList '/S' -Wait
+          Start-Sleep 10
+          Remove-Item -Recurse -Force "$env:APPDATA/RDP Manager Pro"
+          Invoke-WebRequest 'https://github.com/isramorante-balrog/rdp-manager-pro/releases/download/v1.2.0/RDP-Manager-Pro-1.2.0-win-x64.exe' -OutFile "$env:RUNNER_TEMP/old.exe"
+          Start-Process "$env:RUNNER_TEMP/old.exe" -ArgumentList '/S' -Wait
+          $New = "$env:RUNNER_TEMP/RDP-Manager-Pro-$Version-win-x64.exe"
+          Copy-Item (Get-Item release/*win-x64.exe) $New
+          $Old = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter 'RDP Manager Pro.exe' | Select-Object -First 1
+          npm run test:update -- $Old.FullName $New
+          if ($LASTEXITCODE) { exit 1 }
+          $Left = Get-ChildItem "$env:LOCALAPPDATA/Programs","$env:APPDATA/Microsoft/Windows/Start Menu","$HOME/Desktop" -Recurse -Include 'RDP Manager Pro.exe','RDP Manager Pro.lnk'
+          if ($Left) { $Left.FullName; throw 'The previous name is still installed' }
       - name: Check the automatic update (macOS)
         if: runner.os == 'macOS'
         run: |
           npx electron-builder --mac --dir --x64 --publish never -c.extraMetadata.version=0.0.1 -c.directories.output=release-old
-          npm run test:update -- "$PWD/release-old/mac/RDP Manager Pro.app/Contents/MacOS/RDP Manager Pro" "$(ls $PWD/release/*mac-x64.dmg)"
+          npm run test:update -- "$PWD/release-old/mac/SpeakFriend Remote.app/Contents/MacOS/SpeakFriend Remote" "$(ls $PWD/release/*mac-x64.dmg)"
       - uses: actions/upload-artifact@v7
         with:
           name: installers-${{ runner.os }}

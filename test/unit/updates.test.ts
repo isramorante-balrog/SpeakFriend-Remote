@@ -9,12 +9,12 @@ test('versions compare as numbers', () => {
 });
 test('each kind of install asks for its own file', () => {
   const yes = () => true, no = () => false;
-  expect(kindOf('win32', 'C:/x/RDP Manager Pro.exe', {}, yes)).toBe('nsis');
-  expect(kindOf('win32', 'C:/x/RDP Manager Pro.exe', {}, no)).toBe('manual');
-  expect(kindOf('darwin', '/Applications/RDP Manager Pro.app/Contents/MacOS/RDP Manager Pro', {}, no)).toBe('mac');
+  expect(kindOf('win32', 'C:/x/SpeakFriend Remote.exe', {}, yes)).toBe('nsis');
+  expect(kindOf('win32', 'C:/x/SpeakFriend Remote.exe', {}, no)).toBe('manual');
+  expect(kindOf('darwin', '/Applications/SpeakFriend Remote.app/Contents/MacOS/SpeakFriend Remote', {}, no)).toBe('mac');
   expect(kindOf('linux', '/tmp/.mount_x/rdp-manager-pro', { APPIMAGE: '/home/u/a.AppImage' }, no)).toBe('appimage');
-  expect(kindOf('linux', '/opt/RDP Manager Pro/rdp-manager-pro', {}, yes)).toBe('deb');
-  expect(assetName('nsis', 'arm64', '1.2.0')).toBe('RDP-Manager-Pro-1.2.0-win-arm64.exe');
+  expect(kindOf('linux', '/opt/SpeakFriend Remote/rdp-manager-pro', {}, yes)).toBe('deb');
+  expect(assetName('nsis', 'arm64', '1.2.0')).toBe('SpeakFriend-Remote-1.2.0-win-arm64.exe');
   expect(assetName('deb', 'arm64', '1.2.0')).toBeNull();
 });
 test('the fingerprint is taken only from the exact file name', () => {

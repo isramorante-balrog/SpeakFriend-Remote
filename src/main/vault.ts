@@ -85,7 +85,7 @@ export class Vault {
     try { raw = await fs.readFile(this.file, 'utf8'); }
     catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
     const f = JSON.parse(raw) as VaultFile;
-    if (f.format !== 'rdp-manager-pro' || f.version !== 1) throw new Error('Not an RDP Manager Pro vault');
+    if (f.format !== 'rdp-manager-pro' || f.version !== 1) throw new Error('Not a SpeakFriend Remote vault');
     return f;
   }
 

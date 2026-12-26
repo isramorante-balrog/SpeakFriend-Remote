@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net as enet, nativeImage, powerMonitor, protocol, safeStorage, session, shell, Tray, type WebContents } from 'electron';
 import { spawn } from 'node:child_process';
 import dgram from 'node:dgram';
-import { promises as fs, readFileSync, watchFile, writeFileSync, unwatchFile } from 'node:fs';
+import { existsSync, promises as fs, readFileSync, watchFile, writeFileSync, unwatchFile } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,7 +18,10 @@ import { Updates } from './updates.ts';
 import { BrowserPeer, Web } from './web.ts';
 import { exportBackup, importBackup, Vault } from './vault.ts';
 
-if (process.env.RMP_DATA_DIR) app.setPath('userData', process.env.RMP_DATA_DIR);
+// The app was called RDP Manager Pro until 1.2. The profile folder and the entry in the system keystore keep that name,
+// or people who update would lose their connections. Chromium takes the keystore name before the app is ready.
+app.setName('RDP Manager Pro');
+app.setPath('userData', process.env.RMP_DATA_DIR ?? path.join(app.getPath('appData'), 'RDP Manager Pro'));
 // The app only talks to the servers you add: no Chromium component or dictionary downloads.
 for (const f of ['disable-component-update', 'disable-background-networking', 'no-pings']) app.commandLine.appendSwitch(f);
 app.on('session-created', s => { s.setSpellCheckerLanguages([]); s.setSpellCheckerEnabled(false); });
@@ -55,7 +58,10 @@ const ctx: Ctx = {
     emit(to, 'prompt', id, req);
   }),
   remember: async (key, fingerprint, kind) => { need().knownHosts[key] = { fingerprint, kind, addedAt: Date.now() }; await commit(); },
-  logDir: () => path.join(app.getPath('documents'), 'RDP Manager Pro', 'logs'),
+  logDir: () => {
+    const old = path.join(app.getPath('documents'), 'RDP Manager Pro', 'logs');
+    return existsSync(old) ? old : path.join(app.getPath('documents'), 'SpeakFriend Remote', 'logs');
+  },
 };
 const terms = new Terminals(ctx), files = new Files(ctx), gateway = new Gateway(ctx), tunnels = new Tunnels(ctx, peers);
 
@@ -152,7 +158,7 @@ function wire(): void {
     } else {
       need();
       if (vault.mode === 'os') throw new Error('Set a master password first: a vault tied to this computer cannot be opened on another one.');
-      const r = await dialog.showSaveDialog(winOf(p), { defaultPath: 'rdp-manager-pro-vault.json' });
+      const r = await dialog.showSaveDialog(winOf(p), { defaultPath: 'speakfriend-remote-vault.json' });
       if (!r.filePath) return null;
       await vault.save();
       await fs.copyFile(vault.file, r.filePath);
@@ -330,7 +336,7 @@ function wire(): void {
   handle('io:export', async (p, kind, pw) => {
     const body = kind === 'csv' ? '\uFEFF' + toCsv(need().items) : await exportBackup(need(), pw ?? '');
     const day = new Date().toISOString().slice(0, 10);
-    return saveAs(p, kind === 'csv' ? `connections-${day}.csv` : `rdp-manager-pro-backup-${day}.json`, body);
+    return saveAs(p, kind === 'csv' ? `connections-${day}.csv` : `speakfriend-remote-backup-${day}.json`, body);
   });
 
   handle('prompt:answer', (_p, id, r) => { prompts.get(id)?.done(r); prompts.delete(id); });
@@ -391,7 +397,7 @@ const web = new Web({
     const es = (vault.doc?.settings.lang ?? app.getLocale()).startsWith('es');
     app.focus({ steal: true });
     const r = await dialog.showMessageBox({
-      type: 'question', title: 'RDP Manager Pro', message: es ? `¿Dejar entrar a ${name}?` : `Let ${name} in?`,
+      type: 'question', title: 'SpeakFriend Remote', message: es ? `¿Dejar entrar a ${name}?` : `Let ${name} in?`,
       detail: es ? `Podrá usar todas tus conexiones desde este equipo. Permítelo solo si lo acabas de pedir y el navegador muestra el número ${code}.` : `It will be able to use all your connections from this computer. Allow it only if you just asked for it and the browser shows the number ${code}.`,
       buttons: es ? ['No permitir', 'Permitir'] : ['Do not allow', 'Allow'], defaultId: 0, cancelId: 0, noLink: true,
     });
@@ -403,7 +409,7 @@ const web = new Web({
 
 const updates = new Updates({
   version: app.getVersion(), exe: process.execPath, packaged: app.isPackaged,
-  fetch: u => enet.fetch(u, { headers: { 'User-Agent': 'rdp-manager-pro' }, cache: 'no-store', credentials: 'omit' }),
+  fetch: u => enet.fetch(u, { headers: { 'User-Agent': 'speakfriend-remote' }, cache: 'no-store', credentials: 'omit' }),
   wanted: () => vault.doc?.settings.checkUpdates ?? false,
   changed: s => { for (const p of peers()) emit(p, 'update', s); },
   restart: exe => {
@@ -419,7 +425,7 @@ function tray(): void {
   if (icon) return;
   try { icon = new Tray(nativeImage.createFromPath(path.join(import.meta.dirname, '../renderer/icon.png')).resize({ width: process.platform === 'darwin' ? 18 : 24 })); } catch { return; }
   const es = app.getLocale().startsWith('es');
-  icon.setToolTip('RDP Manager Pro');
+  icon.setToolTip('SpeakFriend Remote');
   icon.setContextMenu(Menu.buildFromTemplate([
     { label: es ? 'Abrir en el navegador' : 'Open in the browser', click: () => void shell.openExternal(web.invite()) },
     { label: es ? 'Abrir la ventana' : 'Open the window', click: () => void showWindow() },
@@ -442,7 +448,7 @@ async function startWithSystem(on: boolean): Promise<void> {
   if (!on) { await fs.rm(f, { force: true }); return; }
   await fs.mkdir(dir, { recursive: true });
   const exe = (process.env.APPIMAGE ?? process.execPath).replace(/(["`$\\])/g, '\\$1');
-  await fs.writeFile(f, `[Desktop Entry]\nType=Application\nName=RDP Manager Pro\nExec="${exe}" --background\nX-GNOME-Autostart-enabled=true\n`);
+  await fs.writeFile(f, `[Desktop Entry]\nType=Application\nName=SpeakFriend Remote\nExec="${exe}" --background\nX-GNOME-Autostart-enabled=true\n`);
 }
 
 async function createWindow(solo?: string): Promise<BrowserWindow> {
@@ -489,6 +495,7 @@ app.on('before-quit', e => {
 });
 
 void app.whenReady().then(async () => {
+  app.setName('SpeakFriend Remote');
   const root = path.join(import.meta.dirname, '../renderer');
   protocol.handle('app', async req => {
     const u = new URL(req.url);
@@ -507,6 +514,8 @@ void app.whenReady().then(async () => {
   wire();
   await gateway.listen();
   if (web.wanted) await web.start().catch(() => {});
+  // The program can be at another path after an update, so the entry that starts it with the system is written again.
+  if (web.state().background) await startWithSystem(true).catch(() => {});
   const hidden = process.argv.includes('--background') || (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin);
   if (!hidden || !web.on) await createWindow();
 });

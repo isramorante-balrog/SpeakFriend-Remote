@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net as enet, nativeImage, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type Session, type WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net as enet, nativeImage, screen, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type Session, type WebContents } from 'electron';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import dgram from 'node:dgram';
@@ -6,16 +6,24 @@ import { existsSync, promises as fs, readFileSync, watchFile, writeFileSync, unw
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { avdIds, newItem, parseQuick, uid, type Clip, type Doc, type Handoff, type Item, type PromptReq, type PromptRes, type Rpc, type VaultStatus } from '../shared/types.ts';
+import { avdIds, HISTORY_MAX, newItem, parseQuick, uid, type Clip, type Credential, type Doc, type Handoff, type HistoryEntry, type Item, type PromptReq, type PromptRes, type Rpc, type VaultStatus } from '../shared/types.ts';
+import { Bulk } from './bulk.ts';
 import { emit, errText, type Ctx, type Peer } from './context.ts';
 import { driveName, Drives } from './drives.ts';
 import { Files } from './files.ts';
 import { Gateway } from './gateway.ts';
 import { detect, fromSshConfig, toCsv, toRdpFile } from './importers.ts';
 import { Pickup } from './pickup.ts';
+import { Printer } from './print.ts';
+import { Recorder } from './recorder.ts';
 import { redact, resolveCreds } from './resolve.ts';
+import { Secrets } from './secrets.ts';
+import { serialPorts } from './serial.ts';
+import { Sessions } from './sessions.ts';
+import { Trusted } from './shellrun.ts';
 import { askCreds, Cancelled, tcpConnect } from './ssh.ts';
 import { localItem, Terminals } from './terminals.ts';
+import { rootOf, sameShared, Teams } from './teams.ts';
 import { Tunnels } from './tunnels.ts';
 import { Updates } from './updates.ts';
 import { BrowserPeer, Web } from './web.ts';
@@ -65,8 +73,48 @@ const ctx: Ctx = {
     const old = path.join(app.getPath('documents'), 'RDP Manager Pro', 'logs');
     return existsSync(old) ? old : path.join(app.getPath('documents'), 'SpeakFriend Remote', 'logs');
   },
+  secret: (p, c) => secrets.fill(p, c),
 };
-const terms = new Terminals(ctx), files = new Files(ctx), gateway = new Gateway(ctx), tunnels = new Tunnels(ctx, peers), drives = new Drives(), pickup = new Pickup(u => putClip({ [URIS]: u }));
+
+const trusted = new Trusted(path.join(app.getPath('userData'), 'trusted-commands.json'));
+/** Commands that came from elsewhere run only after the person at this computer has read and accepted them. */
+async function mayRun(p: Peer, name: string, command: string, why: 'before' | 'after' | 'secret' | 'local', shared: boolean): Promise<boolean> {
+  if (trusted.has(command)) return true;
+  if (!(await ctx.prompt(p, { type: 'run', name, command, why, shared }))?.ok) return false;
+  trusted.add(command);
+  return true;
+}
+/** What the person writes here is accepted by writing it, unless the same text already arrived from elsewhere. */
+function accept(command: string | undefined, before: string | undefined, id: string): void {
+  if (!command?.trim() || command === before) return;
+  const c = command.trim(), d = need();
+  const known = d.items.some(i => i.id !== id && [i.options.before, i.options.after, i.protocol === 'local' ? i.options.shell : undefined].some(x => x?.trim() === c)) || d.credentials.some(x => x.id !== id && x.source === 'command' && x.ref?.trim() === c);
+  if (!known) trusted.add(c);
+}
+
+function log(e: Omit<HistoryEntry, 'at'>): HistoryEntry | undefined {
+  if (!vault.doc) return undefined;
+  const h = vault.doc.history, x: HistoryEntry = { at: Date.now(), ...e };
+  // Two things in the same millisecond must stay apart when copies of the vault are merged.
+  while (h[0] && h[0].at >= x.at && h[0].itemId === x.itemId) x.at = h[0].at + 1;
+  h.unshift(x); h.length = Math.min(h.length, HISTORY_MAX);
+  return x;
+}
+let soon: NodeJS.Timeout | undefined;
+/** Saves a little later, so that many small notes cost one write. */
+const later = (): void => { clearTimeout(soon); soon = setTimeout(() => void commit().catch(() => {}), 800); };
+const secrets = new Secrets(ctx, (p, name, command, shared) => mayRun(p, name, command, 'secret', shared));
+const recorder = new Recorder(() => path.join(path.dirname(ctx.logDir()), 'recordings'));
+const sessions = new Sessions({ allow: (p, i, c, why) => mayRun(p, i.name, c, why, !!i.team), log, changed: later });
+const bulk = new Bulk(ctx, (i, r, command) => { log({ itemId: i.id, name: i.name, protocol: i.protocol, host: i.host, ok: r.status === 'ok', detail: command.slice(0, 200), action: 'command', ms: r.ms }); later(); });
+const teams = new Teams(need);
+const ended = (sid: string): void => sessions.end(sid);
+const terms = new Terminals(ctx, recorder, ended, (p, i) => mayRun(p, i.name, i.options.shell!.trim(), 'local', !!i.team));
+const files = new Files(ctx, ended, (i, t) => {
+  if (t.status === 'cancelled') return;
+  log({ itemId: i.id, name: i.name, protocol: i.protocol, host: i.host, ok: t.status === 'done', detail: `${t.dir === 'up' ? '↑' : '↓'} ${t.name}${t.error ? `: ${t.error}` : ''}`, action: 'transfer' }); later();
+});
+const gateway = new Gateway(ctx, ended), printer = new Printer(), tunnels = new Tunnels(ctx, peers), drives = new Drives(), pickup = new Pickup(u => putClip({ [URIS]: u }));
 
 /** Saves and tells every window about the new state. */
 async function commit(): Promise<Doc> {
@@ -75,27 +123,40 @@ async function commit(): Promise<Doc> {
   for (const p of peers()) emit(p, 'doc', d);
   return d;
 }
-function track(item: Item, ok: boolean, detail?: string): void {
-  if (!vault.doc) return;
-  const d = vault.doc;
-  d.history.unshift({ at: Date.now(), itemId: item.id, name: item.name, protocol: item.protocol, host: item.host, ok, detail });
-  d.history.length = Math.min(d.history.length, 500);
+/** Changes the vault, or leaves it as it was when a shared list does not allow the change. */
+async function edit(f: (d: Doc, touched: Set<string>) => void): Promise<Doc> {
+  const d = need(), keep = structuredClone({ items: d.items, credentials: d.credentials, tunnels: d.tunnels, teams: d.teams, mine: d.mine, deleted: d.deleted }), touched = new Set<string>();
+  try { f(d, touched); for (const t of teams.settle()) touched.add(t); }
+  catch (e) { Object.assign(d, keep); throw e; }
+  const r = await commit();
+  for (const t of touched) if (d.teams.some(x => x.id === t)) void syncTeam(t);
+  return r;
+}
+async function syncTeam(id: string): Promise<void> { if (vault.doc?.teams.some(t => t.id === id) && await teams.sync(id).catch(() => false)) await commit(); else if (vault.doc) await vault.save(); }
+
+function track(item: Item, ok: boolean, detail?: string): HistoryEntry | undefined {
+  if (!vault.doc) return undefined;
+  const d = vault.doc, entry = log({ itemId: item.id, name: item.name, protocol: item.protocol, host: item.host, ok, detail });
   const saved = d.items.find(i => i.id === item.id);
   if (saved && ok) saved.lastUsed = Date.now();
   void commit().catch(() => {});
+  return entry;
 }
-async function tracked<T>(item: Item, f: () => Promise<T>): Promise<T> {
-  try { const r = await f(); track(item, true); return r; }
+async function tracked<T>(p: Peer, sid: string, item: Item, f: () => Promise<T>): Promise<T> {
+  try { await sessions.before(p, item); const r = await f(); sessions.begin(sid, p, item, track(item, true)); return r; }
   catch (e) { if (!(e instanceof Cancelled)) track(item, false, errText(e)); throw e; }
 }
 
-let idle: NodeJS.Timeout | undefined;
+let idle: NodeJS.Timeout | undefined, looking: NodeJS.Timeout | undefined;
 async function lock(): Promise<void> {
-  clearInterval(idle);
+  clearInterval(idle); clearInterval(looking);
   unwatchFile(vault.file);
+  bulk.closeAll(); recorder.closeAll(); secrets.forget();
   terms.closeAll(); files.closeAll(); tunnels.stopAll(); gateway.closeAll(); drives.closeAll();
   for (const p of prompts.values()) p.done(null);
   prompts.clear(); temp.clear();
+  sessions.endAll(); clearTimeout(soon);
+  if (vault.doc) await vault.save().catch(() => {});
   await vault.lock();
   for (const p of peers()) emit(p, 'locked');
 }
@@ -107,6 +168,10 @@ function opened(peer: Peer): Doc {
   clearInterval(idle);
   idle = setInterval(() => { const m = vault.doc?.settings.autoLockMinutes ?? 0; if (m > 0 && vault.mode === 'password' && powerMonitor.getSystemIdleTime() >= m * 60) void lock(); }, 15000);
   updates.start();
+  clearInterval(looking);
+  const look = () => { void teams.stale().then(async l => { for (const t of l) await syncTeam(t); }).catch(() => {}); };
+  looking = setInterval(look, 5000); look();
+  void recorder.prune(d.settings.recordDays).catch(() => {});
   for (const t of d.tunnels) if (t.autoStart) void tunnels.start(peer, t).catch(() => {});
   for (const p of peers()) if (p !== peer) emit(p, 'doc', redact(d));
   return redact(d);
@@ -175,6 +240,19 @@ function stayAwake(): void {
   else if (!awake.size && blocker >= 0) { powerSaveBlocker.stop(blocker); blocker = -1; }
 }
 
+/** Tests pretend to have several monitors; an installed copy never does. */
+type Display = Pick<Electron.Display, 'id' | 'bounds' | 'scaleFactor'>;
+const fake: Display[] | null = !app.isPackaged && process.env.RMP_SCREENS ? JSON.parse(process.env.RMP_SCREENS) as Display[] : null;
+const displays = (): Display[] => fake ?? screen.getAllDisplays();
+/** Windows that asked for the microphone for a connection that has it turned on. */
+const micFor = new Set<Peer>();
+const note = (name: string, detail: string): void => { log({ itemId: 'team', name, protocol: 'local', host: '', ok: true, detail, action: 'team' }); };
+/** A backup never takes along passwords that the person may use but not see. */
+const mayLeave = (d: Doc): Doc => ({
+  ...d, teams: d.teams.map(({ id, updatedAt, name, file, member, memberName, role, owner, rev }) => ({ id, updatedAt, name, file, member, memberName, role, owner, rev })),
+  items: d.items.map(i => teams.canWrite(i.team) ? i : { ...i, password: undefined }), credentials: d.credentials.map(c => teams.canWrite(c.team) ? c : { ...c, password: undefined, privateKey: undefined, passphrase: undefined }),
+});
+
 function wire(): void {
   handle('vault:status', status);
   handle('vault:create', async (p, mode, pw) => { await vault.create(mode, pw); return opened(p); });
@@ -207,66 +285,149 @@ function wire(): void {
 
   handle('doc:get', () => redact(need()));
   handle('doc:saveItems', (_p, items) => {
-    const d = need(), now = Date.now();
-    for (const { hasPassword: _h, ...raw } of items) {
-      const at = d.items.findIndex(x => x.id === raw.id);
-      const next = { ...keep(raw as Item, at < 0 ? temp.get(raw.id) : d.items[at]), updatedAt: now };
-      if (at < 0) d.items.push(next); else d.items[at] = next;
-      temp.delete(raw.id);
-    }
-    // A folder can never end up inside itself.
-    for (const i of d.items) { const seen = new Set<string>(); for (let c: Item | undefined = i; c; c = d.items.find(x => x.id === c!.parentId)) { if (seen.has(c.id)) { i.parentId = null; break; } seen.add(c.id); } }
-    return commit();
+    const now = Date.now();
+    return edit((d, touched) => {
+      for (const { hasPassword: _h, ...raw } of items) {
+        const at = d.items.findIndex(x => x.id === raw.id), old = d.items[at];
+        const next: Item = { ...keep(raw as Item, old ?? temp.get(raw.id)), updatedAt: now, team: old?.team };
+        if (raw.id.startsWith('team:')) { if (!old) throw new Error('Invalid name'); next.parentId = null; }
+        if (old?.team) {
+          // Favourites, folders of this computer and the like belong to each person and travel nowhere.
+          if (sameShared(old, next) && old.order === next.order) next.updatedAt = old.updatedAt;
+          else { if (!teams.canWrite(old.team)) throw new Error('TEAM_READONLY'); next.by = teams.get(old.team).memberName; touched.add(old.team); }
+        }
+        if (at < 0) d.items.push(next); else d.items[at] = next;
+        temp.delete(raw.id);
+        for (const k of ['before', 'after'] as const) accept(next.options[k], old?.options[k], next.id);
+        if (next.protocol === 'local') accept(next.options.shell, old?.options.shell, next.id);
+      }
+      // A folder can never end up inside itself.
+      for (const i of d.items) { const seen = new Set<string>(); for (let c: Item | undefined = i; c; c = d.items.find(x => x.id === c!.parentId)) { if (seen.has(c.id)) { i.parentId = null; break; } seen.add(c.id); } }
+    });
   });
   handle('doc:deleteItems', (_p, ids) => {
-    const d = need(), dead = new Set(ids), now = Date.now();
+    if (ids.some(i => i.startsWith('team:'))) throw new Error('TEAM_LEAVE');
+    return edit((d, touched) => {
+    const dead = new Set(ids), now = Date.now();
     for (let n = -1; n !== dead.size;) { n = dead.size; for (const i of d.items) if (i.parentId && dead.has(i.parentId)) dead.add(i.id); }
-    for (const id of dead) d.deleted[id] = now;
+    for (const id of dead) { d.deleted[id] = now; const t = d.items.find(i => i.id === id)?.team; if (t) { if (!teams.canWrite(t)) throw new Error('TEAM_READONLY'); teams.forget(t, id); touched.add(t); } }
     d.items = d.items.filter(i => !dead.has(i.id));
     for (const t of d.tunnels.filter(x => dead.has(x.connectionId))) { tunnels.stop(t.id); d.deleted[t.id] = now; }
     d.tunnels = d.tunnels.filter(t => !dead.has(t.connectionId));
-    return commit();
+    });
   });
   handle('doc:saveCredential', (_p, { hasPassword: _h, hasKey: _k, ...c }) => {
-    const d = need(), at = d.credentials.findIndex(x => x.id === c.id), old = d.credentials[at];
-    const next = { ...keep(c, old), privateKey: c.privateKey ?? old?.privateKey, passphrase: c.passphrase ?? old?.passphrase, updatedAt: Date.now() };
-    if (at < 0) d.credentials.push(next); else d.credentials[at] = next;
-    return commit();
+    return edit((d, touched) => {
+      const at = d.credentials.findIndex(x => x.id === c.id), old = d.credentials[at], team = old?.team ?? c.team;
+      const next: Credential = { ...keep(c, old), privateKey: c.privateKey ?? old?.privateKey, passphrase: c.passphrase ?? old?.passphrase, updatedAt: Date.now(), team };
+      if (team) { if (!teams.canWrite(team)) throw new Error('TEAM_READONLY'); next.by = teams.get(team).memberName; touched.add(team); }
+      if (next.source) { next.password = undefined; next.privateKey = undefined; next.passphrase = undefined; }
+      if (next.source === 'command') accept(next.ref, old?.source === 'command' ? old.ref : undefined, next.id);
+      if (at < 0) d.credentials.push(next); else d.credentials[at] = next;
+    });
+  });
+  handle('secret:check', async (p, { hasPassword: _h, hasKey: _k, ...c }) => {
+    if (c.source === 'command') accept(c.ref, need().credentials.find(x => x.id === c.id)?.ref, c.id);
+    const r = await secrets.read(p, c);
+    if (!r.password) throw new Error('That entry has no password');
+    return { username: c.username || r.username || '' };
   });
   const put = <T extends { id: string; updatedAt: number }>(l: T[], v: T) => { const n = { ...v, updatedAt: Date.now() }, at = l.findIndex(x => x.id === v.id); if (at < 0) l.push(n); else l[at] = n; return commit(); };
   handle('doc:saveSnippet', (_p, s) => put(need().snippets, s));
   handle('doc:saveTunnel', (_p, t) => { tunnels.stop(t.id); return put(need().tunnels, t); });
   handle('doc:remove', (_p, kind, id) => {
-    const d = need();
     if (!['credentials', 'snippets', 'tunnels'].includes(kind)) throw new Error('Unknown kind');
     if (kind === 'tunnels') tunnels.stop(id);
-    (d[kind] as { id: string }[]) = (d[kind] as { id: string }[]).filter(x => x.id !== id);
-    d.deleted[id] = Date.now();
-    return commit();
+    return edit((d, touched) => {
+      const team = kind === 'credentials' ? d.credentials.find(x => x.id === id)?.team : undefined;
+      if (team) { if (!teams.canWrite(team)) throw new Error('TEAM_READONLY'); teams.forget(team, id); touched.add(team); }
+      (d[kind] as { id: string }[]) = (d[kind] as { id: string }[]).filter(x => x.id !== id);
+      d.deleted[id] = Date.now();
+    });
   });
   handle('doc:settings', (_p, s) => { const d = need(); d.settings = { ...d.settings, ...s }; d.settingsAt = Date.now(); return commit(); });
   handle('doc:forgetHost', (_p, k) => { delete need().knownHosts[k]; return commit(); });
   handle('doc:clearHistory', () => { need().history = []; return commit(); });
-  handle('secret:reveal', (_p, kind, id) => (kind === 'item' ? find(id).password : need().credentials.find(c => c.id === id)?.password) ?? '');
+  handle('secret:reveal', (_p, kind, id) => {
+    const x = kind === 'item' ? find(id) : need().credentials.find(c => c.id === id);
+    if (x?.team && !teams.canWrite(x.team)) throw new Error('TEAM_SECRET');
+    if (x) { log({ itemId: x.id, name: x.name, protocol: 'protocol' in x ? x.protocol : 'local', host: 'host' in x ? x.host : '', ok: true, action: 'reveal' }); later(); }
+    return x?.password ?? '';
+  });
+  handle('log:list', () => need().history);
+  handle('log:export', p => {
+    const q = (v: unknown) => { let s = String(v ?? ''); if (/^[=+\-@\t]/.test(s)) s = `'${s}`; return /[",\r\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const rows = need().history.map(h => [new Date(h.at).toISOString(), h.action ?? 'connect', h.name, h.protocol, h.host, h.ok ? 'ok' : 'error', h.ms === undefined ? '' : Math.round(h.ms / 1000), h.detail].map(q).join(','));
+    return saveAs(p, `activity-${new Date().toISOString().slice(0, 10)}.csv`, '\uFEFF' + ['time,action,name,protocol,host,result,seconds,detail', ...rows].join('\r\n') + '\r\n');
+  });
 
-  handle('term:open', async (p, sid, id, c, r) => { const i = id === 'local' ? localItem() : find(id); if (id === 'local') await terms.open(p, sid, i, c, r); else await tracked(i, () => terms.open(p, sid, i, c, r)); });
+  handle('term:open', async (p, sid, id, c, r) => { const i = id === 'local' ? localItem() : find(id); if (id === 'local') { await terms.open(p, sid, i, c, r); return; }
+    let started = false;
+    await tracked(p, sid, i, () => { started = true; return terms.open(p, sid, i, c, r); }).catch((e: unknown) => {
+      // The terminal tells about its own failures; the ones of the command before connecting are told here.
+      if (!started) emit(p, 'term:state', sid, e instanceof Cancelled ? 'closed' : 'error', errText(e));
+      throw e;
+    });
+  });
+  handle('term:break', (_p, sid) => terms.brk(sid));
+  handle('serial:list', () => serialPorts());
+  handle('rec:term', (_p, sid, on) => terms.record(sid, on));
+  handle('rec:begin', (p, _sid, id) => {
+    const i = find(id), r = recorder.begin(p, i);
+    log({ itemId: i.id, name: i.name, protocol: i.protocol, host: i.host, ok: true, detail: path.basename(r.file), action: 'record' }); later();
+    return r.id;
+  });
+  handle('rec:write', (p, id, d) => recorder.write(p, id, d));
+  handle('rec:end', (p, id) => { recorder.end(p, id); });
+  handle('rec:list', () => { need(); return recorder.list(); });
+  handle('rec:read', (_p, f, at) => { need(); return recorder.read(f, at); });
+  handle('rec:delete', (_p, f) => { need(); return recorder.delete(f); });
+  handle('rec:folder', async () => { const d = path.join(path.dirname(ctx.logDir()), 'recordings'); await fs.mkdir(d, { recursive: true }); await shell.openPath(d); });
+  handle('bulk:run', (p, run, ids, command) => {
+    const l = ids.map(find).filter(i => i.kind === 'connection' && i.protocol === 'ssh');
+    if (!l.length || !command.trim()) throw new Error('Choose at least one SSH connection');
+    void bulk.run(p, run, l, command);
+  });
+  handle('bulk:stop', (_p, run) => bulk.stop(run));
   handle('term:write', (_p, sid, d) => terms.write(sid, d));
   handle('term:resize', (_p, sid, c, r) => terms.resize(sid, c, r));
   handle('term:ack', (_p, sid, n) => terms.ack(sid, n));
   handle('term:close', (_p, sid) => terms.close(sid));
   handle('term:log', (_p, sid, on) => terms.log(sid, on));
 
-  handle('desk:open', async (p, _sid, id) => {
+  handle('desk:open', async (p, sid, id) => {
     const i = find(id);
+    await sessions.before(p, i).catch((e: unknown) => { if (!(e instanceof Cancelled)) track(i, false, errText(e)); throw e; });
     const c = await askCreds(ctx, p, i, resolveCreds(need(), i));
     if (!c) throw new Cancelled();
-    return { url: gateway.ticket(p, i), username: c.username, domain: c.domain, password: c.password, host: i.host, port: i.port };
+    return { url: gateway.ticket(p, sid, i, c), username: c.username, domain: c.domain, password: c.password, host: i.host, port: i.port };
   });
-  handle('desk:result', (_p, id, ok, detail) => {
+  handle('desk:print', async (p, sid, job, data, kind) => {
+    const f = await printer.take(p, sid, job, data, kind);
+    if (!f) return null;
+    log({ itemId: sid, name: path.basename(f.name), protocol: 'rdp', host: '', ok: true, action: 'print' }); later();
+    if (p instanceof BrowserPeer) { p.send('download', f.name, f.data); return f.name; }
+    // Windows has nothing that opens PostScript, so the file is shown in its folder instead.
+    if (kind === 'ps' && process.platform === 'win32') shell.showItemInFolder(f.path); else { const e = await shell.openPath(f.path); if (e) shell.showItemInFolder(f.path); }
+    return f.path;
+  });
+  handle('desk:mic', async p => {
+    if (p instanceof BrowserPeer) return true;
+    if (process.platform === 'darwin' && !await systemPreferences.askForMediaAccess('microphone').catch(() => false)) return false;
+    micFor.add(p);
+    return true;
+  });
+  handle('screen:list', p => {
+    const w = winOf(p), here = screen.getDisplayMatching(w.getBounds()).id;
+    const l = displays();
+    return l.map(d => ({ id: String(d.id), ...d.bounds, scale: d.scaleFactor, here: l === fake ? d === l[0] : d.id === here }));
+  });
+  handle('screen:full', (p, on) => { const w = winOf(p); if (fake) { if (on) w.setBounds(fake[0]!.bounds); return; } if (process.platform === 'darwin') w.setSimpleFullScreen(on); else w.setFullScreen(on); });
+  handle('desk:result', (p, id, ok, detail, sid) => {
     const i = need().items.find(x => x.id === id) ?? temp.get(id);
     const why = detail?.startsWith('ws://') ? gateway.takeError(detail) : detail;
     if (detail?.startsWith('ws://') && !why) return; // the bridge saw nothing wrong; the engine reports next
-    if (i && why !== 'CANCELLED') track(i, ok, why);
+    if (i && why !== 'CANCELLED') { const e = track(i, ok, why); if (ok && sid) sessions.begin(sid, p, i, e); }
     if (why && !ok) throw new Error(why);
   });
   handle('desk:native', async (_p, id) => {
@@ -294,7 +455,7 @@ function wire(): void {
     throw new Error('Install FreeRDP (xfreerdp) to use the native client.');
   });
 
-  handle('fs:open', async (p, sid, id) => { const i = find(id); const as = i.protocol === 'ssh' ? { ...i, protocol: 'sftp' as const } : i; return tracked(as, () => files.open(p, sid, as)); });
+  handle('fs:open', async (p, sid, id) => { const i = find(id); const as = i.protocol === 'ssh' ? { ...i, protocol: 'sftp' as const } : i; return tracked(p, sid, as, () => files.open(p, sid, as)); });
   handle('fs:close', (_p, sid) => files.close(sid));
   handle('fs:list', (_p, sid, side, q) => files.list(sid, side, q));
   handle('fs:mkdir', (_p, sid, side, q) => files.mkdir(sid, side, q));
@@ -331,8 +492,8 @@ function wire(): void {
     await Promise.all(Array.from({ length: 24 }, async () => {
       for (let id = list.pop(); id; id = list.pop()) {
         const i = need().items.find(x => x.id === id);
-        if (!i || !i.host || i.protocol === 'local') continue;
-        if (i.jumpId) { out[id] = -2; continue; }
+        if (!i || !i.host || i.protocol === 'local' || i.protocol === 'serial') continue;
+        if (i.jumpId || i.options.gatewayHost) { out[id] = -2; continue; }
         const t = performance.now();
         out[id] = await tcpConnect(i.host, i.port, 3000).then(s => { s.destroy(); return Math.max(1, Math.round(performance.now() - t)); }, () => -1);
       }
@@ -370,6 +531,9 @@ function wire(): void {
       const b = await importBackup(text, pw), d = need(), now = Date.now();
       const add = <T extends { id: string; updatedAt: number }>(cur: T[], inc: T[]) => { for (const x of inc) if (!cur.some(y => y.id === x.id)) { cur.push({ ...x, updatedAt: now }); delete d.deleted[x.id]; } };
       const before = d.items.length;
+      // Connections of a shared list come back as personal ones, unless the list is already here.
+      const own = <T extends { id: string; team?: string }>(l: T[]) => l.filter(x => !x.team || !d.teams.some(t => t.id === x.team)).map(x => ({ ...x, team: undefined })), renames = new Map((b.teams ?? []).map(t => [rootOf(t.id), uid()]));
+      b.items = own(b.items).map(i => ({ ...i, id: renames.get(i.id) ?? i.id, parentId: i.parentId ? renames.get(i.parentId) ?? i.parentId : null })); b.credentials = own(b.credentials);
       add(d.items, b.items); add(d.credentials, b.credentials); add(d.snippets, b.snippets); add(d.tunnels, b.tunnels);
       d.knownHosts = { ...b.knownHosts, ...d.knownHosts };
       pending = null;
@@ -393,7 +557,8 @@ function wire(): void {
     return store(fromSshConfig(t));
   });
   handle('io:export', async (p, kind, pw) => {
-    const body = kind === 'csv' ? '\uFEFF' + toCsv(need().items) : await exportBackup(need(), pw ?? '');
+    const body = kind === 'csv' ? '\uFEFF' + toCsv(need().items) : await exportBackup(mayLeave(need()), pw ?? '');
+    log({ itemId: 'export', name: kind === 'csv' ? 'CSV' : 'Backup', protocol: 'local', host: '', ok: true, action: 'export' }); later();
     const day = new Date().toISOString().slice(0, 10);
     return saveAs(p, kind === 'csv' ? `connections-${day}.csv` : `speakfriend-remote-backup-${day}.json`, body);
   });
@@ -401,6 +566,31 @@ function wire(): void {
   handle('prompt:answer', (_p, id, r) => { prompts.get(id)?.done(r); prompts.delete(id); });
   handle('app:openWindow', (_p, id) => { find(id); void createWindow(id); });
   handle('app:pickFolder', p => pickFolder(p));
+  handle('app:pickFile', async (p, kind) => {
+    const o = { properties: ['openFile' as const], filters: [kind === 'kdbx' ? { name: 'KeePass', extensions: ['kdbx'] } : { name: 'SpeakFriend Remote', extensions: ['sfteam'] }] };
+    if (p instanceof BrowserPeer) app.focus({ steal: true });
+    return (p instanceof BrowserPeer ? await dialog.showOpenDialog(o) : await dialog.showOpenDialog(winOf(p), o)).filePaths[0] ?? null;
+  });
+
+  handle('team:create', async (p, name, me) => {
+    need();
+    if (!name.trim() || !me.trim()) throw new Error('Write a name for the list and your own name');
+    const o = { defaultPath: teams.defaultFile(name.trim()), filters: [{ name: 'SpeakFriend Remote', extensions: ['sfteam'] }] };
+    if (p instanceof BrowserPeer) app.focus({ steal: true });
+    const r = p instanceof BrowserPeer ? await dialog.showSaveDialog(o) : await dialog.showSaveDialog(winOf(p), o);
+    if (!r.filePath) return null;
+    const t = await teams.create(r.filePath, name.trim(), me.trim());
+    note(t.name, 'create');
+    return { doc: await commit(), id: t.id };
+  });
+  handle('team:join', async (_p, file, code) => { need(); const t = await teams.join(file, code); note(t.name, 'join'); return { doc: await commit(), id: t.id }; });
+  handle('team:members', (_p, id) => teams.members(id));
+  handle('team:invite', async (_p, id, name, role) => { const code = await teams.invite(id, name, role); note(teams.get(id).name, `+ ${name} (${role})`); await commit(); return code; });
+  handle('team:role', async (_p, id, m, role) => { const l = await teams.setRole(id, m, role); note(teams.get(id).name, `${l.find(x => x.id === m)?.name} = ${role}`); await commit(); return l; });
+  handle('team:remove', async (_p, id, m) => { const who = teams.members(id).find(x => x.id === m)?.name, l = await teams.remove(id, m); note(teams.get(id).name, `- ${who}`); await commit(); return l; });
+  handle('team:sync', async (_p, id) => { await teams.sync(id); return commit(); });
+  handle('team:leave', (_p, id) => { note(teams.get(id).name, 'leave'); teams.leave(id); return commit(); });
+  handle('team:mine', (_p, item, cred) => { const d = need(); if (cred) d.mine[item] = cred; else d.mine[item] = ''; return commit(); });
   handle('app:awake', (p, on) => { if (on) awake.add(p); else awake.delete(p); stayAwake(); });
   handle('app:external', async (_p, u) => { if (/^https?:\/\//i.test(u)) await shell.openExternal(u); });
   handle('app:version', () => app.getVersion());
@@ -452,10 +642,11 @@ function wire(): void {
   ipcMain.handle('quick', (e, text: string) => e.senderFrame !== e.sender.mainFrame || !e.senderFrame?.url.startsWith('app://main/') ? null : quick(text));
 }
 
-const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws://127.0.0.1:*; frame-src 'none'; base-uri 'none'; form-action 'none'";
+const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws://127.0.0.1:*; media-src 'self' blob:; frame-src 'none'; base-uri 'none'; form-action 'none'";
 
 /** Ends everything a window or browser tab had open. */
 function leave(p: Peer): void {
+  bulk.closeFor(p); recorder.closeFor(p); printer.closeFor(p); micFor.delete(p);
   terms.closeFor(p); files.closeFor(p); drives.closeFor(p); pickup.closeFor(p);
   awake.delete(p); stayAwake();
   for (const [k, x] of prompts) if (x.to === p) { x.done(null); prompts.delete(k); }
@@ -539,7 +730,13 @@ async function createWindow(solo?: string): Promise<BrowserWindow> {
   w.once('ready-to-show', () => w.show());
   wc.on('destroyed', gone); wc.on('render-process-gone', gone);
   w.on('closed', () => windows.delete(w));
-  wc.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) void shell.openExternal(url); return { action: 'deny' }; });
+  wc.setWindowOpenHandler(({ url, frameName }) => {
+    // One bare window for each extra monitor of a remote desktop. The page that opens it draws inside.
+    const m = url === 'about:blank' ? /^monitor:(.+)$/.exec(frameName) : null, d = m && displays().find(x => String(x.id) === m[1]);
+    if (d) return { action: 'allow', overrideBrowserWindowOptions: { ...d.bounds, parent: w, frame: false, backgroundColor: '#000000', skipTaskbar: true, fullscreen: !fake && process.platform !== 'darwin', simpleFullscreen: !fake && process.platform === 'darwin', enableLargerThanScreen: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, preload: undefined } } };
+    if (/^https?:/i.test(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
   wc.on('will-navigate', e => e.preventDefault());
   wc.on('will-attach-webview', (e, prefs, params) => {
     delete prefs.preload;
@@ -599,7 +796,7 @@ app.on('before-quit', e => {
   e.preventDefault(); quitting = true;
   // Pending writes finish before leaving.
   web.stop(false);
-  void lock().catch(() => {}).then(() => pickup.clean()).finally(() => app.quit());
+  void lock().catch(() => {}).then(() => pickup.clean()).then(() => printer.clean()).finally(() => app.quit());
 });
 
 void app.whenReady().then(async () => {
@@ -616,7 +813,12 @@ void app.whenReady().then(async () => {
     if (f.endsWith('.wasm')) h.set('Content-Type', 'application/wasm');
     return new Response(r.body, { headers: h });
   });
-  for (const s of [session.defaultSession, session.fromPartition('persist:web')]) { s.setPermissionRequestHandler((_w, perm, cb) => cb(s === session.defaultSession && perm === 'fullscreen')); s.setPermissionCheckHandler(() => false); }
+  for (const s of [session.defaultSession, session.fromPartition('persist:web')]) {
+    const app = s === session.defaultSession;
+    // The microphone only for a window with a remote desktop that has it turned on, and never the camera.
+    s.setPermissionRequestHandler((w, perm, cb, d) => cb(app && (perm === 'fullscreen' || (perm === 'media' && micFor.has(w) && (d as { mediaTypes?: string[] }).mediaTypes?.join() === 'audio'))));
+    s.setPermissionCheckHandler((w, perm, _o, d) => app && perm === 'media' && d.mediaType === 'audio' && !!w && micFor.has(w));
+  }
   // macOS needs an Edit menu for copy and paste; elsewhere a menu would steal Alt and Ctrl keys from sessions.
   Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
   wire();

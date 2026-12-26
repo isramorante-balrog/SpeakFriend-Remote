@@ -1,8 +1,8 @@
 {
   "name": "rdp-manager-pro",
   "productName": "SpeakFriend Remote",
-  "version": "1.4.0",
-  "description": "Free and open source multi-protocol remote connection manager: RDP, Azure Virtual Desktop, VNC, SSH, Telnet, SFTP, FTP/FTPS.",
+  "version": "1.5.0",
+  "description": "Free and open source multi-protocol remote connection manager: RDP, Azure Virtual Desktop, VNC, SSH, Telnet, serial, SFTP, FTP/FTPS, S3, SMB.",
   "license": "MIT",
   "author": {
     "name": "isramorante-balrog",
@@ -17,6 +17,7 @@
   "private": true,
   "dependencies": {
     "node-pty": "^1.1.0",
+    "serialport": "^13.0.0",
     "ssh2": "^2.0.0"
   },
   "devDependencies": {

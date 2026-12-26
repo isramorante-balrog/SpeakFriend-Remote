@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import init, { ClipboardData, DesktopSize, DeviceEvent, Extension, InputTransaction, SessionBuilder, setup, type Session } from '../../../engine/ironrdp/ironrdp.js';
 import wasmUrl from '../../../engine/ironrdp/ironrdp_bg.wasm?url';
-import { ClipboardCopy, FolderDown, HardDrive, Volume2, VolumeX } from 'lucide-react';
+import { ClipboardCopy, FolderDown, HardDrive, Mic as MicOn, MicOff, Monitor, MonitorUp, Volume2, VolumeX } from 'lucide-react';
 import type { DriveRequest, SharedDrive } from '../../shared/types.ts';
 import { bytes, call, inBrowser, L } from '../bridge.ts';
-import { fail, patchTab, toast, type Tab } from '../store.ts';
+import { fail, patchTab, reconnect, set, toast, type Tab } from '../store.ts';
 import { IconBtn, menu } from '../ui/kit.tsx';
 import { DesktopBar, SessionCover } from './DesktopBar.tsx';
 import { dropped, type Offer } from './dropped.ts';
 import { useKeep } from './keep.tsx';
+import { Mic } from './mic.ts';
+import { openWall, wall, type Region, type Wall } from './monitors.ts';
 import { Speaker, type SoundMessage } from './sound.ts';
 import { SCAN } from './keys.ts';
 
@@ -39,6 +41,7 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
   const waiting = useRef(new Map<number, { ok(d: Uint8Array): void; no(e: Error): void }>()), stream = useRef(1), stamp = useRef(''), offer = useRef<(f: Offer[]) => void>(() => {});
   const speaker = useRef<Speaker>(null), last = useRef({ x: 0, y: 0, at: 0, buttons: 0 });
   const [shared, setShared] = useState<SharedDrive[]>([]), [muted, setMuted] = useState(false);
+  const mic = useRef<Mic>(null), [hears, setHears] = useState(false), [hush, setHush] = useState(false), [multi, setMulti] = useState<Wall | null>(null);
   const drives = useRef(new Map<number, SharedDrive>());
   const push = useRef<(force?: boolean) => Promise<boolean>>(() => Promise.resolve(false));
   const scaleRef = useRef(scale); scaleRef.current = scale;
@@ -56,11 +59,12 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
   useEffect(() => {
     let off = false, timer: ReturnType<typeof setTimeout> | undefined;
     const c = canvas.current!, files = new Map<number, Offer>(), held = new Map<string, () => DeviceEvent>();
-    let ended = false;
+    let ended = false, screens: ReturnType<typeof openWall> | null = null;
+    const unwall = () => { if (!screens) return; screens.close(); screens = null; set({ zen: false }); setMulti(null); };
     const known = drives.current;
     const end = (state: 'closed' | 'error', detail?: string) => {
       if (off || ended) return;
-      ended = true; ses.current = null; setRemote([]); setShared([]); speaker.current?.close(); speaker.current = null; call('drive:close', sid).catch(() => {});
+      ended = true; ses.current = null; setRemote([]); setShared([]); unwall(); mic.current?.stop(); mic.current = null; speaker.current?.close(); speaker.current = null; call('drive:close', sid).catch(() => {});
       waiting.current.forEach(w => w.no(new Error('CANCELLED'))); waiting.current.clear();
       patchTab(tab.id, { state, detail });
     };
@@ -68,7 +72,9 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
       await load();
       const t = await call('desk:open', sid, tab.item.id);
       if (off) return;
-      const { w, h } = room();
+      const plan = (tab.wall ?? o.allMonitors) && !inBrowser ? wall(await call('screen:list')) : null;
+      if (off) return;
+      const { w, h } = plan ? { w: plan.width, h: plan.height } : room();
       c.width = w; c.height = h;
       const b = new SessionBuilder();
       b.destination(`${t.host.includes(':') ? `[${t.host}]` : t.host}:${t.port}`); b.proxyAddress(t.url); b.authToken('ticket');
@@ -78,6 +84,26 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
       if (o.rdpNla !== false || t.username) ext('credentials_callback', () => ({ username: t.username, password: t.password, ...(t.domain ? { domain: t.domain } : {}) }));
       ext('enable_credssp', o.rdpNla !== false);
       ext('client_name', 'SpeakFriend');
+      if (plan) ext('monitor_layout', plan.layout);
+      if (o.rdpMic) {
+        const m = new Mic(pcm => { try { ses.current?.invokeExtension(new Extension('microphone_data', pcm)); } catch { /* closing */ } }, on => { if (!off) setHears(on); });
+        mic.current = m;
+        ext('microphone', (q: { type: 'start'; sampleRate: number; channels: number } | { type: 'stop' }) => {
+          if (q.type === 'stop') { m.stop(); return; }
+          call('desk:mic').then(y => { if (!y) throw new Error('NotAllowedError'); if (!off) return m.start(q.sampleRate, q.channels); return undefined; })
+            .catch((e: Error) => toast(/NotFound/.test(`${e.name}${e.message}`) ? L('Este equipo no tiene micrófono.', 'This computer has no microphone.') : L('No hay permiso para usar el micrófono. Actívalo en los ajustes de privacidad de este equipo.', 'There is no permission to use the microphone. Allow it in the privacy settings of this computer.'), 'error'));
+        });
+      }
+      if (o.rdpPrinter) {
+        const kind = o.rdpPrinter, print = (job: number, d: Uint8Array | null) => call('desk:print', sid, job, d, kind);
+        let line: Promise<unknown> = Promise.resolve();
+        const then = (f: () => Promise<unknown>) => { line = line.then(f).catch(fail); };
+        ext('printer_name', 'SpeakFriend Remote'); ext('printer_driver_name', kind === 'pdf' ? 'Microsoft Print to PDF' : 'MS Publisher Imagesetter');
+        ext('print_job_stream_callbacks', {
+          onJobStart: () => {}, onJobData: (job: number, d: Uint8Array) => { const copy = new Uint8Array(d); then(() => print(job, copy)); }, onJobError: (job: number) => then(() => print(job, null).catch(() => {})),
+          onJobComplete: (job: number) => then(async () => { if (await print(job, null)) toast(L('Documento recibido del equipo remoto', 'Document received from the remote computer')); }), onPrinterAnnounced: () => {},
+        });
+      }
       ext('gfx_h264', !o.rdpLegacyGraphics);
       if (o.rdpSound !== false) { const sp = new Speaker(); speaker.current = sp; ext('audio_playback', (m: unknown) => { if (!off) sp.push(m as SoundMessage); }); }
       const folders = await call('drive:open', sid, o.drives ?? []);
@@ -93,7 +119,7 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
       if (o.rdpLegacyGraphics) ext('legacy_graphics', true);
       b.canvasResizedCallback(() => { const d = ses.current?.desktopSize(); if (d) { c.width = d.width; c.height = d.height; } });
       b.setCursorStyleCallbackContext(c);
-      b.setCursorStyleCallback((style: string, data?: string, x?: number, y?: number) => { c.style.cursor = style === 'hidden' ? 'none' : style === 'url' && data ? `url(${data}) ${x ?? 0} ${y ?? 0}, default` : 'default'; });
+      b.setCursorStyleCallback((style: string, data?: string, x?: number, y?: number) => { const v = style === 'hidden' ? 'none' : style === 'url' && data ? `url(${data}) ${x ?? 0} ${y ?? 0}, default` : 'default'; c.style.cursor = v; screens?.each(s => { s.style.cursor = v; }); });
       const clip = o.clipboard !== false;
       /** Tells the remote computer what can be pasted: files, or text with its formatted and image versions. */
       const announce = (list: Offer[]) => {
@@ -158,13 +184,17 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
       if (off) { try { s.shutdown(); } catch { /* gone */ } return; }
       ses.current = s;
       const d = s.desktopSize(); c.width = d.width; c.height = d.height;
+      if (plan) {
+        if (d.width === plan.width && d.height === plan.height) { set({ zen: true }); setMulti(plan); screens = openWall(plan, c, tab.item.name, wire); }
+        else toast(L('El equipo remoto no aceptó varios monitores.', 'The remote computer did not accept several monitors.'), 'error');
+      }
       patchTab(tab.id, { state: 'open' });
-      call('desk:result', tab.item.id, true).catch(() => {});
+      call('desk:result', tab.item.id, true, undefined, sid).catch(() => {});
       s.run().then(i => end('closed', i.reason()), e => end('error', reason(e)));
     };
     run().catch(e => end(e instanceof Error && e.message === 'CANCELLED' ? 'closed' : 'error', reason(e)));
 
-    const at = (e: MouseEvent) => { const r = c.getBoundingClientRect(); const lim = (n: number, m: number) => Math.max(0, Math.min(m - 1, Math.round(n))); const x = lim((e.clientX - r.left) * c.width / r.width, c.width), y = lim((e.clientY - r.top) * c.height / r.height, c.height); last.current = { x, y, at: Date.now(), buttons: e.buttons }; return DeviceEvent.mouseMove(x, y); };
+    const at = (e: MouseEvent, el = c, part?: Region) => { const r = el.getBoundingClientRect(); const lim = (n: number, m: number) => Math.max(0, Math.min(m - 1, Math.round(n))); const x = (part?.x ?? 0) + lim((e.clientX - r.left) * el.width / r.width, el.width), y = (part?.y ?? 0) + lim((e.clientY - r.top) * el.height / r.height, el.height); last.current = { x, y, at: Date.now(), buttons: e.buttons }; return DeviceEvent.mouseMove(x, y); };
     const release = () => { held.forEach(f => type(f)); held.clear(); try { ses.current?.releaseAllInputs(); } catch { /* closing */ } };
     // Ctrl+V waits until the remote computer knows what is on the clipboard here, and keys typed meanwhile keep their order.
     let gate: Promise<void> | null = null;
@@ -186,16 +216,21 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
       }
       if (sc) { type(() => DeviceEvent.keyPressed(sc)); held.set(e.code, () => DeviceEvent.keyReleased(sc)); }
     };
-    let queued: DeviceEvent | null = null;
-    const move = (e: MouseEvent) => { const first = !queued; queued?.free(); queued = at(e); if (first) requestAnimationFrame(() => { if (queued) { const q = queued; queued = null; send(q); } }); };
+    let queued: DeviceEvent | null = null, acc = 0;
     const flush = () => { queued?.free(); queued = null; };
-    const down = (e: PointerEvent) => { e.preventDefault(); c.focus(); c.setPointerCapture(e.pointerId); flush(); send(at(e), DeviceEvent.mouseButtonPressed(e.button)); };
-    const up = (e: PointerEvent) => { e.preventDefault(); flush(); send(at(e), DeviceEvent.mouseButtonReleased(e.button)); };
-    let acc = 0;
-    const wheel = (e: WheelEvent) => { e.preventDefault(); const v = Math.abs(e.deltaY) >= Math.abs(e.deltaX); acc += (v ? -e.deltaY : e.deltaX) * (e.deltaMode ? 40 : 1); const n = Math.trunc(acc / 40); if (n) { acc -= n * 40; send(DeviceEvent.wheelRotations(v, Math.max(-6, Math.min(6, n)) * 40, 0)); } };
     const focus = () => { push.current().catch(() => {}); try { ses.current?.synchronizeLockKeys(false, true, false, false); } catch { /* closing */ } };
-    c.addEventListener('keydown', key); c.addEventListener('keyup', key); c.addEventListener('pointermove', move); c.addEventListener('pointerdown', down); c.addEventListener('pointerup', up);
-    c.addEventListener('wheel', wheel, { passive: false }); c.addEventListener('blur', release); c.addEventListener('focus', focus);
+    /** Mouse and keyboard on the picture, or on the part of it that another monitor shows. */
+    function wire(el: HTMLCanvasElement, part?: Region): () => void {
+      const move = (e: MouseEvent) => { const first = !queued; queued?.free(); queued = at(e, el, part); if (first) requestAnimationFrame(() => { if (queued) { const q = queued; queued = null; send(q); } }); };
+      const down = (e: PointerEvent) => { e.preventDefault(); el.focus(); el.setPointerCapture(e.pointerId); flush(); send(at(e, el, part), DeviceEvent.mouseButtonPressed(e.button)); };
+      const up = (e: PointerEvent) => { e.preventDefault(); flush(); send(at(e, el, part), DeviceEvent.mouseButtonReleased(e.button)); };
+      const wheel = (e: WheelEvent) => { e.preventDefault(); const v = Math.abs(e.deltaY) >= Math.abs(e.deltaX); acc += (v ? -e.deltaY : e.deltaX) * (e.deltaMode ? 40 : 1); const n = Math.trunc(acc / 40); if (n) { acc -= n * 40; send(DeviceEvent.wheelRotations(v, Math.max(-6, Math.min(6, n)) * 40, 0)); } };
+      const menuOff = (e: Event) => e.preventDefault();
+      const all = [['keydown', key], ['keyup', key], ['pointermove', move], ['pointerdown', down], ['pointerup', up], ['wheel', wheel], ['blur', release], ['focus', focus], ['contextmenu', menuOff]] as [string, EventListener][];
+      for (const [n, f] of all) el.addEventListener(n, f, n === 'wheel' ? { passive: false } : undefined);
+      return () => { for (const [n, f] of all) el.removeEventListener(n, f); };
+    }
+    const unwire = wire(c);
     const winFocus = () => { if (document.activeElement === c) focus(); };
     addEventListener('focus', winFocus); addEventListener('blur', release);
     let size = '';
@@ -203,7 +238,7 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
       clearTimeout(timer);
       timer = setTimeout(() => {
         const s = ses.current;
-        if (!s || scaleRef.current !== 'dynamic' || o.width || !box.current?.offsetParent) return;
+        if (!s || screens || scaleRef.current !== 'dynamic' || o.width || !box.current?.offsetParent) return;
         const { w, h } = room(), k = `${w}x${h}`;
         if (k === size) return;
         size = k;
@@ -213,7 +248,7 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
     ro.observe(box.current!);
     return () => {
       off = true; clearTimeout(timer); ro.disconnect(); removeEventListener('focus', winFocus); removeEventListener('blur', release);
-      for (const [n, f] of [['keydown', key], ['keyup', key], ['pointermove', move], ['pointerdown', down], ['pointerup', up], ['wheel', wheel], ['blur', release], ['focus', focus]] as [string, EventListener][]) c.removeEventListener(n, f);
+      unwire(); unwall(); mic.current?.stop(); mic.current = null;
       try { ses.current?.shutdown(); } catch { /* gone */ } ses.current = null;
       speaker.current?.close(); speaker.current = null; call('drive:close', sid).catch(() => {});
     };
@@ -271,14 +306,18 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
     for (const dx of [x ? -1 : 1, 0]) { const tx = new InputTransaction(); tx.addEvent(DeviceEvent.mouseMove(x + dx, y)); try { s.applyInputs(tx); } catch { /* closing */ } }
   });
 
-  return <div className={`desk ${scale}`} ref={box} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); dropped(e.dataTransfer).then(l => offer.current(l), fail); }}>
-    <canvas ref={canvas} tabIndex={0} onContextMenu={e => e.preventDefault()} aria-label={tab.item.name} />
+  const toggleWall = (on: boolean) => { patchTab(tab.id, { wall: on }); reconnect(tab.id); };
+  const mine = multi?.regions.find(r => r.here);
+  return <div className={`desk ${multi ? 'multi' : scale}`} ref={box} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); dropped(e.dataTransfer).then(l => offer.current(l), fail); }}>
+    <canvas ref={canvas} tabIndex={0} style={multi && mine ? { left: -mine.x / multi.density, top: -mine.y / multi.density, width: multi.width / multi.density, height: multi.height / multi.density } : undefined} aria-label={tab.item.name} />
     <SessionCover tab={tab} native />
-    {tab.state === 'open' && <DesktopBar tab={tab} scale={scale} setScale={setScale} shot={canvas} keys={[
+    {tab.state === 'open' && <DesktopBar tab={tab} wall={multi ? () => toggleWall(false) : undefined} scale={scale} setScale={setScale} shot={canvas} keys={[
       { label: 'Ctrl+Alt+Supr', run: () => chord('ControlLeft', 'AltLeft', 'Delete') }, { label: L('Tecla Windows', 'Windows key'), run: () => chord('MetaLeft') },
       { label: 'Alt+Tab', run: () => chord('AltLeft', 'Tab') }, { label: L('Administrador de tareas', 'Task Manager'), run: () => chord('ControlLeft', 'ShiftLeft', 'Escape') }, { label: 'Win+R', run: () => chord('MetaLeft', 'KeyR') }]}>
       <IconBtn label={shared.length ? L('Carpetas compartidas', 'Shared folders') : L('Compartir una carpeta', 'Share a folder')} on={shared.length > 0} onClick={e => menu(e, [{ label: L('Compartir una carpeta…', 'Share a folder…'), run: () => { share(false).catch(fail); } }, { label: L('Compartir solo para leer…', 'Share as read only…'), run: () => { share(true).catch(fail); } }, ...(shared.length ? [{ label: '', sep: true }] : []), ...shared.map(d => ({ label: L(`Dejar de compartir "${d.name}"`, `Stop sharing "${d.name}"`), run: () => unshare(d) }))])}><HardDrive size={15} /></IconBtn>
       {o.rdpSound !== false && <IconBtn label={muted ? L('Activar el sonido', 'Turn sound on') : L('Silenciar', 'Mute')} on={muted} onClick={() => { if (speaker.current) speaker.current.muted = !muted; setMuted(!muted); }}>{muted ? <VolumeX size={15} /> : <Volume2 size={15} />}</IconBtn>}
+      {hears && <IconBtn label={hush ? L('Activar el micrófono', 'Turn the microphone on') : L('El equipo remoto te escucha. Silenciar el micrófono', 'The remote computer hears you. Mute the microphone')} className={hush ? '' : 'rec'} on={!hush} onClick={() => { if (mic.current) mic.current.muted = !hush; setHush(!hush); }}>{hush ? <MicOff size={15} /> : <MicOn size={15} />}</IconBtn>}
+      {!inBrowser && <IconBtn label={multi ? L('Volver a un solo monitor', 'Back to one monitor') : L('Usar todos los monitores (vuelve a conectar)', 'Use every monitor (connects again)')} on={!!multi} onClick={() => { if (multi) toggleWall(false); else call('screen:list').then(l => { if (l.length < 2) toast(L('Este equipo solo tiene un monitor.', 'This computer has only one monitor.')); else toggleWall(true); }, fail); }}>{multi ? <Monitor size={15} /> : <MonitorUp size={15} />}</IconBtn>}
     </DesktopBar>}
     {remote.length > 0 && <div className="rfiles"><b>{L('Archivos copiados en el equipo remoto', 'Files copied on the remote computer')}</b>
       <ul>{remote.slice(0, 100).map(f => <li key={f.index}>{f.name}<small>{f.dir ? L('carpeta', 'folder') : f.size ? bytes(f.size) : ''}</small></li>)}</ul>

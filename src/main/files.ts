@@ -9,32 +9,15 @@ import type { FileEntryWithStats, SFTPWrapper } from 'ssh2';
 import { uid, type FileEntry, type Item, type TransferState } from '../shared/types.ts';
 import { checkTrust, emit, errText, type Ctx, type Peer } from './context.ts';
 import { resolveCreds, type Creds } from './resolve.ts';
+import { MAX_EDIT, type Job, type Remote } from './remote.ts';
+import { S3Remote } from './s3.ts';
+import { SmbRemote } from './smb.ts';
 import { askCreds, Cancelled, connectSsh, type SshLink } from './ssh.ts';
-
-const MAX_EDIT = 5 << 20;
 
 /** Names come from the server: never let one escape the chosen folder. */
 export function safeName(name: string): string {
   if (!name || name === '.' || name === '..' || /[/\0]/.test(name) || (process.platform === 'win32' && /[\\:]/.test(name))) throw new Error(`Unsafe file name from the server: ${JSON.stringify(name)}`);
   return name;
-}
-
-export interface Job { signal: AbortSignal; progress(bytes: number): void }
-
-export interface Remote {
-  home(): Promise<string>;
-  list(p: string): Promise<{ path: string; entries: FileEntry[] }>;
-  mkdir(p: string): Promise<void>;
-  rename(a: string, b: string): Promise<void>;
-  unlink(p: string): Promise<void>;
-  rmdir(p: string): Promise<void>;
-  chmod(p: string, mode: number): Promise<void>;
-  read(p: string): Promise<Buffer>;
-  write(p: string, b: Buffer): Promise<void>;
-  get(remote: string, local: string, size: number, j: Job): Promise<void>;
-  put(local: string, remote: string, size: number, j: Job): Promise<void>;
-  close(): void;
-  parallel: number;
 }
 
 const cb = <T>(f: (done: (e: Error | null | undefined, v: T) => void) => void): Promise<T> => new Promise((ok, no) => f((e, v) => e ? no(e) : ok(v)));
@@ -228,14 +211,22 @@ interface Sess { peer: Peer; remote: Remote; item: Item; running: number; queue:
 export class Files {
   private map = new Map<string, Sess>();
   private jobs = new Map<string, { ac: AbortController; sid: string }>();
-  constructor(private ctx: Ctx) {}
+  constructor(private ctx: Ctx, private ended: (sid: string) => void = () => {}, private moved: (item: Item, t: TransferState) => void = () => {}) {}
 
   private get(sid: string): Sess { const s = this.map.get(sid); if (!s) throw new Error('The session is closed'); return s; }
 
   async open(peer: Peer, sid: string, item: Item): Promise<{ cwd: string; local: string }> {
     this.close(sid);
     const gone = (d?: string) => { const s = this.map.get(sid); if (s && s.remote === remote) { this.close(sid); emit(peer, 'fs:state', sid, 'closed', d); } };
-    const remote: Remote = item.protocol === 'ftp' || item.protocol === 'ftps' ? await FtpRemote.open(this.ctx, peer, item) : await Sftp.open(this.ctx, peer, item, gone);
+    const { ctx } = this, open = () => {
+      switch (item.protocol) {
+        case 'ftp': case 'ftps': return FtpRemote.open(ctx, peer, item);
+        case 's3': return S3Remote.open(ctx, peer, item);
+        case 'smb': return SmbRemote.open(ctx, peer, item, gone);
+        default: return Sftp.open(ctx, peer, item, gone);
+      }
+    };
+    const remote: Remote = await open();
     this.map.set(sid, { peer, remote, item, running: 0, queue: [] });
     const local = await fs.access(item.options.localPath || '\0').then(() => item.options.localPath!, () => os.homedir());
     return { cwd: item.options.remotePath || await remote.home(), local };
@@ -245,13 +236,14 @@ export class Files {
     const s = this.map.get(sid);
     this.map.delete(sid);
     s?.remote.close();
+    if (s) this.ended(sid);
   }
   closeFor(peer: Peer): void { for (const [k, s] of [...this.map]) if (s.peer === peer) this.close(k); }
   closeAll(): void { for (const k of [...this.map.keys()]) this.close(k); }
 
   list(sid: string, side: 'local' | 'remote', p: string) { return side === 'local' ? listLocal(p) : this.get(sid).remote.list(p); }
   /** Keeps an idle session open. */
-  async ping(sid: string): Promise<void> { const r = this.get(sid).remote; if (r instanceof FtpRemote) await r.ping(); else await r.home(); }
+  async ping(sid: string): Promise<void> { const r = this.get(sid).remote; if (r.ping) await r.ping(); else await r.home(); }
   async mkdir(sid: string, side: 'local' | 'remote', p: string) { if (side === 'local') await fs.mkdir(p); else await this.get(sid).remote.mkdir(p); }
   async rename(sid: string, side: 'local' | 'remote', a: string, b: string) {
     if (side === 'remote') return this.get(sid).remote.rename(a, b);
@@ -361,7 +353,7 @@ export class Files {
     } catch (e) {
       st.status = ac.signal.aborted ? 'cancelled' : 'error';
       if (st.status === 'error') st.error = errText(e);
-    } finally { this.jobs.delete(st.id); st.speed = 0; push(); }
+    } finally { this.jobs.delete(st.id); st.speed = 0; push(); this.moved(s.item, st); }
   }
   cancel(id: string): void { this.jobs.get(id)?.ac.abort(); }
 }

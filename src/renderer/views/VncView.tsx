@@ -32,7 +32,7 @@ export function VncView({ tab, focused }: { tab: Tab; focused: boolean }) {
       rfb.current = r;
       r.background = 'transparent'; r.viewOnly = !!o.viewOnly; r.qualityLevel = o.vncQuality ?? 7; r.compressionLevel = 2; r.showDotCursor = true;
       apply(r, scale);
-      r.addEventListener('connect', () => { opened = true; patchTab(tab.id, { state: 'open' }); call('desk:result', tab.item.id, true).catch(() => {}); push(); r?.focus(); });
+      r.addEventListener('connect', () => { opened = true; patchTab(tab.id, { state: 'open' }); call('desk:result', tab.item.id, true, undefined, sid).catch(() => {}); push(); r?.focus(); });
       r.addEventListener('securityfailure', e => { why = L('El servidor VNC rechazó la contraseña.', 'The VNC server rejected the password.') + ' ' + ((e as CustomEvent<{ reason?: string }>).detail.reason ?? ''); });
       r.addEventListener('credentialsrequired', e => {
         const types = (e as CustomEvent<{ types: string[] }>).detail.types;

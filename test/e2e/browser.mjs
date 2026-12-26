@@ -69,6 +69,24 @@ await step('files: list, and an RDP error', async () => {
   await b.locator('.node', { hasText: 'Files' }).dblclick(); await b.locator('.frow', { hasText: 'remoto.txt' }).waitFor();
   await b.locator('.node', { hasText: 'Desk' }).dblclick(); await b.locator('.slot:not([hidden]) .cover .why', { hasText: 'ECONNREFUSED' }).waitFor();
 });
+await step('record and play, activity and shared lists', async () => {
+  await b.locator('.tab', { hasText: 'Shell' }).click();
+  await X(b, 'Record the session').click(); await b.locator('.tab .recd').waitFor();
+  await b.locator('.slot:not([hidden]) .xterm').click(); await b.keyboard.type('grabado aqui'); await seen(b, /grabado aqui/);
+  await X(b, 'Stop recording').click();
+  await X(b, 'Activity and recordings').click();
+  await b.locator('.tabsrow button', { hasText: 'Recordings' }).click();
+  await X(b, 'Play').click();
+  await b.locator('.dialog .xterm-rows', { hasText: 'grabado aqui' }).waitFor();
+  await b.keyboard.press('Escape'); await b.keyboard.press('Escape');
+  const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'rmp-t-')), 'x.sfteam');
+  await app.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ filePath: p }); }, file);
+  await X(b, 'Shared lists').click(); await b.locator('.dialog button', { hasText: 'New list' }).click();
+  await b.getByLabel('Name of the list').fill('Infra'); await b.getByLabel('Your name').fill('Ana');
+  await b.locator('.dialog .primary').click(); await b.locator('h3', { hasText: 'People' }).waitFor();
+  await b.keyboard.press('Escape'); await b.keyboard.press('Escape');
+  await b.locator('.node', { hasText: 'Infra' }).waitFor();
+});
 await step('import and download a backup', async () => {
   const f = path.join(mkdtempSync(path.join(os.tmpdir(), 'rmp-b-')), 'c.csv'); writeFileSync(f, 'name,host,protocol\nImportado,10.0.0.1,rdp\n');
   await X(b, 'Import and export').click();

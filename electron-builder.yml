@@ -13,8 +13,10 @@ files:
   - "!node_modules/ssh2/lib/protocol/crypto/{build,src}/**"
   - "!node_modules/ssh2/{test,examples}/**"
   - "!node_modules/node-pty/{src,deps,third_party,scripts,build/Release/obj.target,build/Release/.deps}/**"
+  - "!node_modules/@serialport/bindings-cpp/{src,binding.gyp}"
+  - "!node_modules/@serialport/bindings-cpp/prebuilds/{android-arm,android-arm64,linux-arm,win32-ia32}/**"
   - "!**/*.{pdb,map}"
-asarUnpack: ["node_modules/node-pty/**"]
+asarUnpack: ["node_modules/node-pty/**", "node_modules/@serialport/bindings-cpp/**"]
 npmRebuild: false
 electronLanguages: [es, es-419, en-US]
 electronFuses:
@@ -34,7 +36,7 @@ mac:
   category: public.app-category.developer-tools
   identity: "-"
   extendInfo:
-    NSMicrophoneUsageDescription: Used only when an Azure desktop asks for the microphone and you allow it.
+    NSMicrophoneUsageDescription: Used only when a remote desktop asks for the microphone and you allowed it in that connection.
     NSCameraUsageDescription: Used only when an Azure desktop asks for the camera and you allow it.
   target:
     - { target: dmg, arch: [x64, arm64] }

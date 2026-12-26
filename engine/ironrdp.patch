@@ -1,3 +1,15 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 3f51608..8373327 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4541,6 +4541,7 @@ dependencies = [
+  "ironrdp-propertyset",
+  "ironrdp-rail",
+  "ironrdp-rdcleanpath",
++ "ironrdp-rdpeai",
+  "ironrdp-rdpecam",
+  "ironrdp-rdpfile",
+  "ironrdp-svc",
 diff --git a/crates/ironrdp-connector/src/connection.rs b/crates/ironrdp-connector/src/connection.rs
 index 0a5cdfc..86beb97 100644
 --- a/crates/ironrdp-connector/src/connection.rs
@@ -87,6 +99,49 @@ index 7b25911..ce87853 100644
          let (written, next_state) = match mem::take(&mut self.state) {
              ConnectionActivationState::Consumed
              | ConnectionActivationState::Finalized { .. }
+diff --git a/crates/ironrdp-pdu/src/crypto/rsa.rs b/crates/ironrdp-pdu/src/crypto/rsa.rs
+index a73d7f0..784346e 100644
+--- a/crates/ironrdp-pdu/src/crypto/rsa.rs
++++ b/crates/ironrdp-pdu/src/crypto/rsa.rs
+@@ -9,10 +9,12 @@ use num_bigint::BigUint;
+ /// 512 bits is the size of the proprietary certificate key in [4.1.4] Server MCS Connect Response PDU with GCC
+ /// Conference Create Response, whose [2.2.1.4.3.1.1.1] RSA Public Key (RSA_PUBLIC_KEY) has a `bitlen` of 512, and a
+ /// modulus of at least 512 bits is larger than the 48-byte premaster secret it encrypts.
++/// The `bitlen` rounds up to whole bytes: the fixed license key of xrdp 0.9 (Ubuntu 24.04, Debian 12) announces 512 with
++/// its highest bit clear. So every modulus that needs all 64 bytes is accepted.
+ ///
+ /// [4.1.4]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/d23f7725-876c-48d4-9e41-8288896a19d3
+ /// [2.2.1.4.3.1.1.1]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/fe93545c-772a-4ade-9d02-ad1e0d81b6af
+-const MIN_MODULUS_BITS: u64 = 512;
++const MIN_MODULUS_BITS: u64 = 505;
+ 
+ pub(crate) fn encrypt_with_public_key(message: &[u8], public_key_der: &[u8]) -> io::Result<Vec<u8>> {
+     let (_, der_object) = parse_der(public_key_der).map_err(|err| {
+diff --git a/crates/ironrdp-web/Cargo.toml b/crates/ironrdp-web/Cargo.toml
+index 9df1ab7..fa02212 100644
+--- a/crates/ironrdp-web/Cargo.toml
++++ b/crates/ironrdp-web/Cargo.toml
+@@ -47,6 +47,7 @@ ironrdp-futures.path = "../ironrdp-futures"
+ ironrdp-pdu.path = "../ironrdp-pdu"
+ ironrdp-rail.path = "../ironrdp-rail"
+ ironrdp-rdcleanpath.path = "../ironrdp-rdcleanpath"
++ironrdp-rdpeai.path = "../ironrdp-rdpeai"
+ ironrdp-rdpecam.path = "../ironrdp-rdpecam"
+ ironrdp-vmconnect.path = "../ironrdp-vmconnect"
+ ironrdp-propertyset.path = "../ironrdp-propertyset"
+diff --git a/crates/ironrdp-web/src/camera.rs b/crates/ironrdp-web/src/camera.rs
+index 1dd419c..29b174f 100644
+--- a/crates/ironrdp-web/src/camera.rs
++++ b/crates/ironrdp-web/src/camera.rs
+@@ -161,7 +161,7 @@ fn flush(sink: &SampleSink, held: &mut VecDeque<Vec<u8>>, restart: Option<&Resta
+ /// existing `unbounded_send(..).context(..)` calls need `TrySendError<RdpInputEvent>` to satisfy `anyhow`'s
+ /// `Send + Sync` error bound. So the backend frames the bytes and the loop wraps them again.
+ #[derive(Debug)]
+-pub(crate) struct CameraUplink(Vec<Vec<u8>>);
++pub(crate) struct CameraUplink(pub(crate) Vec<Vec<u8>>);
+ 
+ impl CameraUplink {
+     pub(crate) fn into_messages(self) -> Vec<SvcMessage> {
 diff --git a/crates/ironrdp-web/src/clipboard.rs b/crates/ironrdp-web/src/clipboard.rs
 index acc2064..c54d905 100644
 --- a/crates/ironrdp-web/src/clipboard.rs
@@ -159,11 +214,289 @@ index acc2064..c54d905 100644
          }
  
          if let Some(format) = self.remote_formats_to_read.last() {
+diff --git a/crates/ironrdp-web/src/lib.rs b/crates/ironrdp-web/src/lib.rs
+index 458e9b2..2eadebc 100644
+--- a/crates/ironrdp-web/src/lib.rs
++++ b/crates/ironrdp-web/src/lib.rs
+@@ -29,6 +29,7 @@ mod h264;
+ mod held_layout;
+ mod image;
+ mod input;
++mod mic;
+ mod network_client;
+ mod printer;
+ mod rail;
+diff --git a/crates/ironrdp-web/src/mic.rs b/crates/ironrdp-web/src/mic.rs
+new file mode 100644
+index 0000000..d946b38
+--- /dev/null
++++ b/crates/ironrdp-web/src/mic.rs
+@@ -0,0 +1,183 @@
++//! Microphone redirection using [MS-RDPEAI: Audio Input Redirection Virtual Channel Extension].
++//!
++//! The browser captures, so the backend only tells the session loop which format the server asked for; the loop
++//! hands it to the JS callback registered with the `microphone` extension, and JS pushes 16-bit little-endian PCM
++//! back through the `microphone_data` extension.
++//!
++//! [MS-RDPEAI: Audio Input Redirection Virtual Channel Extension]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/
++
++use std::sync::{Arc, Mutex};
++
++use futures_channel::mpsc;
++use ironrdp::rdpsnd::pdu::{AudioFormat, WaveFormat};
++use ironrdp_pdu::PduResult;
++use ironrdp_rdpeai::client::{AudioPacketSink, RdpeaiCaptureHandler, RdpeaiClient};
++use ironrdp_rdpeai::pdu::pcm_format;
++use ironrdp_svc::SvcMessage;
++use tracing::debug;
++use wasm_bindgen::JsValue;
++
++use crate::camera::CameraUplink;
++use crate::session::RdpInputEvent;
++
++/// `E_FAIL`, the answer when the server wants something a browser cannot capture.
++const E_FAIL: i32 = -2_147_467_259;
++/// Sound that does not fill a packet yet never grows past this.
++const HELD_MAX: usize = 1 << 20;
++
++/// What the microphone backend forwards to the session loop.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub(crate) enum MicMessage {
++    /// The server started recording, or changed the format while recording.
++    Start { sample_rate: u32, channels: u16 },
++    Stop,
++}
++
++struct Stream {
++    sink: AudioPacketSink,
++    packet_size: usize,
++    held: Vec<u8>,
++}
++
++/// Takes the sound JS pushes, between the session and the channel.
++#[derive(Clone, Default)]
++pub(crate) struct MicSink(Arc<Mutex<Option<Stream>>>);
++
++impl MicSink {
++    /// Sends every full packet and holds the rest. Returns false when the server is not recording.
++    pub(crate) fn push(&self, sound: &[u8]) -> bool {
++        let Ok(mut guard) = self.0.lock() else {
++            return false;
++        };
++        let Some(stream) = guard.as_mut() else {
++            return false;
++        };
++        if HELD_MAX < stream.held.len() + sound.len() {
++            stream.held.clear();
++        }
++        stream.held.extend_from_slice(sound);
++        while stream.packet_size <= stream.held.len() {
++            let rest = stream.held.split_off(stream.packet_size);
++            let packet = core::mem::replace(&mut stream.held, rest);
++            (stream.sink)(packet);
++        }
++        true
++    }
++
++    fn set(&self, stream: Option<Stream>) -> bool {
++        self.0
++            .lock()
++            .is_ok_and(|mut guard| core::mem::replace(&mut *guard, stream).is_some())
++    }
++}
++
++struct WasmMic {
++    tx: mpsc::UnboundedSender<RdpInputEvent>,
++    sink: MicSink,
++    formats: Vec<AudioFormat>,
++}
++
++impl WasmMic {
++    fn send(&self, message: MicMessage) {
++        if self.tx.unbounded_send(RdpInputEvent::Mic(message)).is_err() {
++            debug!("Microphone message dropped: the session loop is gone");
++        }
++    }
++
++    fn start(&self, format: &AudioFormat) {
++        self.send(MicMessage::Start {
++            sample_rate: format.n_samples_per_sec,
++            channels: format.n_channels,
++        });
++    }
++}
++
++/// Whether JS can produce this format: 16-bit PCM in mono or stereo at a rate Web Audio accepts.
++fn usable(format: &AudioFormat) -> bool {
++    format.format == WaveFormat::PCM
++        && format.bits_per_sample == 16
++        && (1..=2).contains(&format.n_channels)
++        && (8_000..=96_000).contains(&format.n_samples_per_sec)
++}
++
++impl RdpeaiCaptureHandler for WasmMic {
++    fn supported_formats(&self) -> &[AudioFormat] {
++        &self.formats
++    }
++
++    fn open(
++        &mut self,
++        _capture_format: &AudioFormat,
++        encode_format: &AudioFormat,
++        packet_size: usize,
++        sink: AudioPacketSink,
++    ) -> i32 {
++        // Everything offered is PCM, so the encoding format is what the data must be, whatever the capture format says.
++        if !usable(encode_format) || packet_size == 0 || HELD_MAX < packet_size {
++            return E_FAIL;
++        }
++        self.sink.set(Some(Stream {
++            sink,
++            packet_size,
++            held: Vec::new(),
++        }));
++        self.start(encode_format);
++        0
++    }
++
++    fn set_format(&mut self, encode_format: &AudioFormat, _packet_size: usize) -> bool {
++        if !usable(encode_format) {
++            return false;
++        }
++        if let Ok(mut guard) = self.sink.0.lock()
++            && let Some(stream) = guard.as_mut()
++        {
++            stream.held.clear();
++        }
++        self.start(encode_format);
++        true
++    }
++
++    fn close(&mut self) {
++        if self.sink.set(None) {
++            self.send(MicMessage::Stop);
++        }
++    }
++}
++
++/// Builds the microphone's channel.
++pub(crate) fn channel(tx: mpsc::UnboundedSender<RdpInputEvent>, sink: MicSink) -> RdpeaiClient {
++    let formats = [(1, 48_000), (2, 48_000), (2, 44_100), (1, 44_100), (1, 22_050), (2, 22_050), (1, 16_000), (1, 11_025), (1, 8_000)]
++        .into_iter()
++        .map(|(channels, rate)| pcm_format(channels, rate, 16))
++        .collect();
++    let uplink_tx = tx.clone();
++    let uplink = Box::new(move |_channel_id: u32, messages: Vec<SvcMessage>| -> PduResult<()> {
++        let encoded = messages
++            .iter()
++            .map(SvcMessage::encode_unframed_pdu)
++            .collect::<Result<Vec<_>, _>>()
++            .map_err(|error| ironrdp_pdu::encode_err!(error))?;
++        uplink_tx
++            .unbounded_send(RdpInputEvent::CameraUplink(CameraUplink(encoded)))
++            .map_err(|_| ironrdp_pdu::pdu_other_err!("the session loop is gone"))
++    });
++    RdpeaiClient::new(Box::new(WasmMic { tx, sink, formats }), uplink)
++}
++
++/// `{ type: "start", sampleRate, channels }` or `{ type: "stop" }`.
++pub(crate) fn to_js(message: MicMessage) -> JsValue {
++    let object = js_sys::Object::new();
++    let set = |key: &str, value: JsValue| {
++        let _ = js_sys::Reflect::set(&object, &JsValue::from_str(key), &value);
++    };
++    match message {
++        MicMessage::Start { sample_rate, channels } => {
++            set("type", JsValue::from_str("start"));
++            set("sampleRate", JsValue::from(sample_rate));
++            set("channels", JsValue::from(channels));
++        }
++        MicMessage::Stop => set("type", JsValue::from_str("stop")),
++    }
++    object.into()
++}
 diff --git a/crates/ironrdp-web/src/session.rs b/crates/ironrdp-web/src/session.rs
-index beaad25..0f65175 100644
+index beaad25..234bf98 100644
 --- a/crates/ironrdp-web/src/session.rs
 +++ b/crates/ironrdp-web/src/session.rs
-@@ -1478,7 +1478,17 @@ impl iron_remote_desktop::Session for Session {
+@@ -126,6 +126,7 @@ struct SessionBuilderInner {
+     rail_execute_result_callback: Option<js_sys::Function>,
+     audio_playback_adpcm: bool,
+     audio_playback_callback: Option<js_sys::Function>,
++    mic_callback: Option<js_sys::Function>,
+     camera_callback: Option<js_sys::Function>,
+     camera_name: Option<String>,
+     camera_h264: bool,
+@@ -192,6 +193,7 @@ impl Default for SessionBuilderInner {
+             use_display_control: false,
+             audio_playback_adpcm: false,
+             audio_playback_callback: None,
++            mic_callback: None,
+             camera_callback: None,
+             camera_name: None,
+             camera_h264: false,
+@@ -392,6 +394,10 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
+                 // A function receiving the audio (see audio::to_js); anything else turns playback off.
+                 self.0.borrow_mut().audio_playback_callback = audio_playback.dyn_into::<js_sys::Function>().ok();
+             };
++            |microphone: JsValue| {
++                // A function told when to record (see mic::to_js); anything else leaves the microphone out.
++                self.0.borrow_mut().mic_callback = microphone.dyn_into::<js_sys::Function>().ok();
++            };
+             |camera: JsValue| {
+                 // A function told when to capture (see camera::to_js); anything else turns the camera off.
+                 self.0.borrow_mut().camera_callback = camera.dyn_into::<js_sys::Function>().ok();
+@@ -857,6 +863,13 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
+         let use_display_control = self.0.borrow().use_display_control;
+         let held_layout = HeldLayout::default();
+ 
++        // Microphone redirection (RDPEAI) when a callback takes the recording requests.
++        let mic_callback = self.0.borrow().mic_callback.clone();
++        let mic = mic_callback.as_ref().map(|_| crate::mic::MicSink::default());
++        let mic_channel = mic
++            .as_ref()
++            .map(|sink| crate::mic::channel(input_events_tx.clone(), sink.clone()));
++
+         // Camera redirection (RDPECAM) when a callback takes the capture requests.
+         let camera_callback = self.0.borrow().camera_callback.clone();
+         let camera = camera_callback.as_ref().map(|_| crate::camera::CameraSink::default());
+@@ -899,6 +912,7 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
+                 .is_some()
+                 .then(|| crate::audio::WasmAudioBackend::new(input_events_tx.clone(), audio_playback_adpcm)),
+             camera_channels,
++            mic_channel,
+             legacy_graphics,
+             h264: h264.map(|codec| (codec, input_events_tx.clone())),
+             rail,
+@@ -930,6 +944,8 @@ impl iron_remote_desktop::SessionBuilder for SessionBuilder {
+             set_cursor_style_callback,
+             set_cursor_style_callback_context,
+             audio_playback_callback,
++            mic_callback,
++            mic,
+             camera_callback,
+             camera,
+             monitor_layout_callback,
+@@ -1057,6 +1073,8 @@ pub(crate) enum RdpInputEvent {
+     Camera(crate::camera::CameraMessage),
+     /// Camera backend → event loop: device channel PDUs for the server, already encoded.
+     CameraUplink(crate::camera::CameraUplink),
++    /// Microphone backend → event loop: a recording request for the JS callback. See [`crate::mic::MicMessage`].
++    Mic(crate::mic::MicMessage),
+     /// Drive backend → event loop: a filesystem request for the JS callback.
+     DriveRequest(crate::drive::DriveRequest),
+     /// JS → drive backend: the answer to a [`Self::DriveRequest`].
+@@ -1103,6 +1121,9 @@ pub(crate) struct Session {
+     set_cursor_style_callback: js_sys::Function,
+     set_cursor_style_callback_context: JsValue,
+     audio_playback_callback: Option<js_sys::Function>,
++    mic_callback: Option<js_sys::Function>,
++    /// Takes the sound JS pushes with `microphone_data`, when the microphone is on.
++    mic: Option<crate::mic::MicSink>,
+     camera_callback: Option<js_sys::Function>,
+     /// Takes the frames JS pushes with `camera_sample`, when the camera is on.
+     camera: Option<crate::camera::CameraSink>,
+@@ -1478,7 +1499,17 @@ impl iron_remote_desktop::Session for Session {
          // The interval runs only while pictures are pending, so other sessions never wake for it.
          let mut decode_interval = None;
  
@@ -181,7 +514,22 @@ index beaad25..0f65175 100644
              let decodes_pending = active_stage
                  .get_dvc::<GraphicsPipelineClient>()
                  .is_some_and(|gfx| gfx.processor().has_pending_decodes());
-@@ -1942,6 +1952,12 @@ impl iron_remote_desktop::Session for Session {
+@@ -1711,6 +1742,14 @@ impl iron_remote_desktop::Session for Session {
+                             }
+                             Vec::new()
+                         }
++                        RdpInputEvent::Mic(message) => {
++                            if let Some(callback) = &self.mic_callback {
++                                if let Err(error) = callback.call1(&JsValue::NULL, &crate::mic::to_js(message)) {
++                                    warn!(?error, "Microphone callback failed");
++                                }
++                            }
++                            Vec::new()
++                        }
+                         RdpInputEvent::CameraUplink(uplink) => {
+                             vec![ActiveStageOutput::ResponseFrame(active_stage.encode_dvc_messages(uplink.into_messages())?)]
+                         }
+@@ -1942,6 +1981,12 @@ impl iron_remote_desktop::Session for Session {
                                  }
                                  active_stage.set_window_support_level(window_support_level);
                                  suppress_output_support = reactivated_suppress_output_support;
@@ -194,7 +542,46 @@ index beaad25..0f65175 100644
                                  break 'activation_seq;
                              }
                          }
-@@ -3219,7 +3235,7 @@ async fn connect(
+@@ -2194,6 +2239,12 @@ impl iron_remote_desktop::Session for Session {
+ 
+                 return Ok(JsValue::NULL);
+             };
++            |microphone_data: JsValue| {
++                let sound = microphone_data
++                    .dyn_into::<js_sys::Uint8Array>()
++                    .map_err(|_| IronError::from(anyhow::Error::msg("microphone_data expects a Uint8Array")))?;
++                return Ok(JsValue::from_bool(self.mic.as_ref().is_some_and(|mic| mic.push(&sound.to_vec()))));
++            };
+             |camera_sample: JsValue| {
+                 let camera = self.camera()?;
+                 let sample = camera_sample
+@@ -2899,6 +2950,7 @@ struct ConnectParams {
+     held_layout: HeldLayout,
+     audio_backend: Option<crate::audio::WasmAudioBackend>,
+     camera_channels: Option<crate::camera::CameraChannels>,
++    mic_channel: Option<ironrdp_rdpeai::client::RdpeaiClient>,
+     legacy_graphics: bool,
+     /// The WebCodecs codec string to decode H.264 with, and where to announce finished pictures.
+     h264: Option<(&'static str, mpsc::UnboundedSender<RdpInputEvent>)>,
+@@ -3126,6 +3178,7 @@ async fn connect(
+         held_layout,
+         audio_backend,
+         camera_channels,
++        mic_channel,
+         legacy_graphics,
+         h264,
+         rail,
+@@ -3184,6 +3237,9 @@ async fn connect(
+         dynamic_channels =
+             dynamic_channels.with_dynamic_channel(DisplayControlClient::new(held_layout.on_capabilities()));
+     }
++    if let Some(mic) = mic_channel {
++        dynamic_channels = dynamic_channels.with_dynamic_channel(mic);
++    }
+     if let Some((enumeration, device)) = camera_channels {
+         dynamic_channels = dynamic_channels.with_dynamic_channel(enumeration).with_listener(device);
+     }
+@@ -3219,7 +3275,7 @@ async fn connect(
          crate::entra::perform_entra_auth(&mut framed, &mut connector, sign_assertion).await?;
      }
  
@@ -203,7 +590,7 @@ index beaad25..0f65175 100644
          upgraded,
          connector,
          &mut framed,
-@@ -3236,7 +3252,9 @@ async fn connect(
+@@ -3236,7 +3292,9 @@ async fn connect(
      // Dropping them leaves the server waiting for replies that never come.
      // UNTESTED: No test drives `connect` over a WebSocket, so nothing checks that this leftover reaches `run`.
      // `monitor_layout_tests` covers the other half, where `run` reads a leftover before the socket.

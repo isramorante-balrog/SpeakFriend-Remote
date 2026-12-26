@@ -4,10 +4,11 @@ import type { ConnOptions } from '../../shared/types.ts';
 import { call, explain, L } from '../bridge.ts';
 import { act, closeTab, fail, open, reconnect, set, toast, useStore, type Tab } from '../store.ts';
 import { KeepButton } from './keep.tsx';
+import { RecordButton } from './record.tsx';
 import { IconBtn, menu, type MenuItem } from '../ui/kit.tsx';
 
 type Scale = NonNullable<ConnOptions['scale']>;
-export function DesktopBar({ tab, scale, setScale, shot, keys, children }: { tab: Tab; scale: Scale; setScale: (s: Scale) => void; shot: RefObject<HTMLElement | null>; keys: MenuItem[]; children?: ReactNode }) {
+export function DesktopBar({ tab, scale, setScale, shot, keys, children, wall }: { tab: Tab; scale: Scale; setScale: (s: Scale) => void; shot: RefObject<HTMLElement | null>; keys: MenuItem[]; children?: ReactNode; /** Covers every monitor: leaving full screen means going back to one. */ wall?: () => void }) {
   const zen = useStore(s => s.zen);
   const snap = () => {
     const c = shot.current instanceof HTMLCanvasElement ? shot.current : shot.current?.querySelector('canvas');
@@ -20,8 +21,9 @@ export function DesktopBar({ tab, scale, setScale, shot, keys, children }: { tab
     <IconBtn label={L('Tamaño real', 'Actual size')} on={scale === 'actual'} onClick={() => setScale('actual')}><Expand size={15} /></IconBtn>
     {children}
     <KeepButton tab={tab} />
+    <RecordButton tab={tab} shot={shot} />
     <IconBtn label={L('Captura de pantalla', 'Screenshot')} onClick={snap}><Camera size={15} /></IconBtn>
-    <IconBtn label={L('Pantalla completa', 'Full screen')} on={zen} onClick={() => { if (zen) void document.exitFullscreen(); else document.documentElement.requestFullscreen().then(() => { set({ zen: true }); void (navigator as { keyboard?: { lock?(): Promise<void> } }).keyboard?.lock?.().catch(() => {}); }, fail); }}><Maximize size={15} /></IconBtn>
+    <IconBtn label={L('Pantalla completa', 'Full screen')} on={zen || !!wall} onClick={() => { if (wall) wall(); else if (zen) void document.exitFullscreen(); else document.documentElement.requestFullscreen().then(() => { set({ zen: true }); void (navigator as { keyboard?: { lock?(): Promise<void> } }).keyboard?.lock?.().catch(() => {}); }, fail); }}><Maximize size={15} /></IconBtn>
   </div>;
 }
 

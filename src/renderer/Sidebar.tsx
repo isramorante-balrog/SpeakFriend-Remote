@@ -1,5 +1,5 @@
 import { useMemo, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import { ChevronRight, Folder, FolderOpen, FolderPlus, Plus, Radar, Search, Star } from 'lucide-react';
+import { ChevronRight, Folder, FolderOpen, FolderPlus, Plus, Radar, Search, Star, Users } from 'lucide-react';
 import { newItem, uid, type Item } from '../shared/types.ts';
 import { call, L } from './bridge.ts';
 import { act, ask, confirm, connect, connectFolder, fail, get, open, probeAll, setDoc, toast, useStore } from './store.ts';
@@ -15,16 +15,22 @@ async function duplicate(i: Item): Promise<void> {
   await save([{ ...i, id: uid(), name: `${i.name} (${L('copia', 'copy')})`, favorite: false, lastUsed: undefined, order: i.order + 0.5, password }]);
 }
 async function removeItems(ids: string[]): Promise<void> {
+  if (ids.some(i => i.startsWith('team:'))) { open({ type: 'teams' }); toast(L('Para quitar una lista compartida, ábrela y elige "Salir de la lista".', 'To remove a shared list, open it and choose "Leave the list".')); return; }
   const all = get().doc!.items, first = all.find(i => i.id === ids[0]);
   const inside = all.filter(i => i.parentId && ids.includes(i.parentId)).length;
   if (await confirm(ids.length > 1 ? L(`¿Eliminar ${ids.length} elementos?`, `Delete ${ids.length} items?`) : L(`¿Eliminar "${first?.name}"?`, `Delete "${first?.name}"?`), inside ? L('También se elimina todo lo que contiene.', 'Everything inside is deleted too.') : L('Se borra de la bóveda junto con su contraseña guardada.', 'It is removed from the vault together with its saved password.'), L('Eliminar', 'Delete'), true)) await call('doc:deleteItems', ids).then(setDoc, fail);
 }
 
+/** Every connection inside a folder, at any depth. */
+const under = (id: string): Item[] => get().doc!.items.filter(i => i.parentId === id).flatMap(i => i.kind === 'folder' ? under(i.id) : [i]);
+const bulk = (l: Item[]): MenuItem[] => { const ssh = l.filter(i => i.protocol === 'ssh'); return ssh.length ? [{ label: L(`Ejecutar un comando en ${ssh.length} SSH`, `Run a command on ${ssh.length} SSH`), run: () => open({ type: 'bulk', ids: ssh.map(i => i.id) }) }] : []; };
+
 export function itemMenu(e: MouseEvent, i: Item, ids: string[] = [i.id]): void {
   const edit = { label: L('Editar', 'Edit'), run: () => open({ type: 'edit', item: i, isNew: false }) }, del = { label: L('Eliminar', 'Delete'), danger: true, run: () => void removeItems(ids) }, sep = { label: '', sep: true };
   const conns = ids.map(x => get().doc!.items.find(y => y.id === x)).filter((x): x is Item => x?.kind === 'connection');
-  if (ids.length > 1) { menu(e, [{ label: L(`Conectar ${conns.length}`, `Connect ${conns.length}`), disabled: !conns.length, run: () => conns.forEach(c => connect(c)) }, sep, del]); return; }
-  if (i.kind === 'folder') { menu(e, [{ label: L('Conectar todo', 'Connect all'), run: () => connectFolder(i.id) }, sep, { label: L('Conexión nueva aquí', 'New connection here'), run: () => editNew(i.id) }, { label: L('Carpeta nueva aquí', 'New folder here'), run: () => void newFolder(i.id).catch(fail) }, sep, edit, del]); return; }
+  if (ids.length > 1) { menu(e, [{ label: L(`Conectar ${conns.length}`, `Connect ${conns.length}`), disabled: !conns.length, run: () => conns.forEach(c => connect(c)) }, ...bulk(conns), sep,
+    { label: L('Cambiar varios a la vez', 'Change several at once'), run: () => open({ type: 'bulkEdit', ids }) }, { label: conns.every(c => c.favorite) ? L('Quitar de favoritos', 'Remove from favourites') : L('Agregar a favoritos', 'Add to favourites'), disabled: !conns.length, run: () => void save(conns.map(c => ({ ...c, favorite: !conns.every(x => x.favorite) }))) }, sep, del]); return; }
+  if (i.kind === 'folder') { menu(e, [{ label: L('Conectar todo', 'Connect all'), run: () => connectFolder(i.id) }, ...bulk(under(i.id)), ...(under(i.id).length ? [{ label: L('Cambiar varios a la vez', 'Change several at once'), run: () => open({ type: 'bulkEdit', ids: under(i.id).map(x => x.id) }) }] : []), ...(i.id.startsWith('team:') ? [{ label: L('Personas de la lista', 'People in the list'), run: () => open({ type: 'teams' }) }] : []), sep, { label: L('Conexión nueva aquí', 'New connection here'), run: () => editNew(i.id) }, { label: L('Carpeta nueva aquí', 'New folder here'), run: () => void newFolder(i.id).catch(fail) }, sep, edit, del]); return; }
   const l: MenuItem[] = [{ label: L('Conectar', 'Connect'), run: () => connect(i) }];
   if (i.protocol === 'ssh') l.push({ label: L('Abrir archivos (SFTP)', 'Open files (SFTP)'), run: () => connect(i, 'sftp') });
   if (i.protocol === 'rdp') l.push({ label: L('Abrir con el cliente nativo', 'Open in the native client'), run: act(() => call('desk:native', i.id)) });
@@ -89,7 +95,7 @@ export function Sidebar() {
       <IconBtn label={L('Carpeta nueva', 'New folder')} onClick={() => void newFolder(null).catch(fail)}><FolderPlus size={15} /></IconBtn><IconBtn label={L('Conexión nueva', 'New connection')} onClick={() => editNew()}><Plus size={16} /></IconBtn></div>
     <div className="tree" role="tree" tabIndex={0} aria-label={L('Conexiones', 'Connections')} onKeyDown={keys} onDragOver={e => { e.preventDefault(); setOver('root'); }} onDrop={e => drop(e, null)} onClick={e => { if (e.target === e.currentTarget) setSel([]); }}
       onContextMenu={e => menu(e, [{ label: L('Conexión nueva', 'New connection'), run: () => editNew() }, { label: L('Carpeta nueva', 'New folder'), run: () => void newFolder(null).catch(fail) }, { label: L('Importar', 'Import'), run: () => open({ type: 'import' }) }])}>
-      {rows.map(({ i, d }) => { const ms = probe[i.id]; const F = shut.has(i.id) ? Folder : FolderOpen; return <div key={i.id} id={`n-${i.id}`} role="treeitem" aria-level={d + 1} aria-selected={sel.includes(i.id)} aria-expanded={i.kind === 'folder' ? !shut.has(i.id) : undefined} title={i.kind === 'folder' ? i.name : `${i.name}\n${i.host}:${i.port}${i.notes ? `\n${i.notes}` : ''}`}
+      {rows.map(({ i, d }) => { const ms = probe[i.id]; const F = i.id.startsWith('team:') ? Users : shut.has(i.id) ? Folder : FolderOpen; return <div key={i.id} id={`n-${i.id}`} role="treeitem" aria-level={d + 1} aria-selected={sel.includes(i.id)} aria-expanded={i.kind === 'folder' ? !shut.has(i.id) : undefined} title={i.kind === 'folder' ? i.name : `${i.name}\n${i.host}${i.port ? `:${i.port}` : ''}${i.notes ? `\n${i.notes}` : ''}`}
         className={`node ${sel.includes(i.id) ? 'sel' : ''} ${over === i.id ? 'over' : ''}`} style={{ paddingLeft: 8 + d * 15 }} draggable onClick={e => click(e, i)} onDoubleClick={() => { if (i.kind === 'connection') connect(i); }} onContextMenu={e => { const s = sel.includes(i.id) ? sel : [i.id]; setSel(s); itemMenu(e, i, s); }}
         onDragStart={e => e.dataTransfer.setData('application/x-rmp-items', (sel.includes(i.id) ? sel : [i.id]).join(','))} onDragOver={e => { e.preventDefault(); e.stopPropagation(); setOver(i.id); }} onDragLeave={() => setOver(null)} onDrop={e => drop(e, i)}>
         {i.kind === 'folder' ? <><ChevronRight size={13} className={`chev ${shut.has(i.id) ? '' : 'down'}`} /><F size={15} className="dir" style={{ color: i.color }} /></> : <><i className="gap" /><ProtoIcon p={i.protocol} color={i.color} /></>}

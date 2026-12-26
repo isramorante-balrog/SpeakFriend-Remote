@@ -5,7 +5,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import '@xterm/xterm/css/xterm.css';
-import { ChevronDown, ChevronUp, FileText, FolderOpen, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Circle, FileText, FolderOpen, Search, X } from 'lucide-react';
 import type { HostStats } from '../../shared/types.ts';
 import { bytes, call, explain, isMac, L, on } from '../bridge.ts';
 import { confirm, connect, fail, get, inputs, markActivity, patchTab, reconnect, set, toast, useStore, type Tab } from '../store.ts';
@@ -74,7 +74,7 @@ export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boo
       if (off) return;
       const was = alive.current;
       alive.current = false; setStats(null); setLog(null);
-      patchTab(tab.id, { state, detail: d });
+      patchTab(tab.id, { state, detail: d, rec: false });
       if (d !== 'CANCELLED' && item.options.autoReconnect && (was ? d : tries.current > 0) && tries.current < 8) {
         const wait = Math.min(30, 2 ** ++tries.current);
         note(L(`Se perdió la conexión. Reintento en ${wait} s`, `Connection lost. Retrying in ${wait} s`));
@@ -119,6 +119,8 @@ export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boo
       <KeepButton tab={tab} size={14} />
       <IconBtn label={L('Buscar', 'Search')} onClick={() => setFinding(true)}><Search size={14} /></IconBtn>
       {item.protocol === 'ssh' && <IconBtn label={L('Abrir archivos (SFTP)', 'Open files (SFTP)')} onClick={() => connect(item, 'sftp')}><FolderOpen size={14} /></IconBtn>}
+      {item.protocol === 'serial' && <button type="button" className="small" disabled={tab.state !== 'open'} title={L('Algunos equipos de red entran así en modo de recuperación', 'Some network gear enters recovery mode this way')} onClick={() => { term.current?.focus(); call('term:break', sid).catch(fail); }}>Break</button>}
+      <IconBtn label={tab.rec ? L('Detener la grabación', 'Stop recording') : L('Grabar la sesión', 'Record the session')} on={!!tab.rec} className={tab.rec ? 'rec' : ''} disabled={tab.state !== 'open'} onClick={() => { term.current?.focus(); const on = !tab.rec; call('rec:term', sid, on).then(() => toast(on ? L('Grabando la sesión', 'Recording the session') : L('Grabación guardada. Está en Actividad.', 'Recording saved. You will find it in Activity.')), fail); }}><Circle size={13} fill={tab.rec ? 'currentColor' : 'none'} /></IconBtn>
       <IconBtn label={log ? L('Detener el registro', 'Stop logging') : L('Guardar registro de la sesión', 'Log this session')} on={!!log} disabled={tab.state !== 'open'} onClick={() => { term.current?.focus(); call('term:log', sid, !log).then(f => { setLog(f); toast(f ? L(`Registrando en ${f}`, `Logging to ${f}`) : L('Registro detenido', 'Logging stopped')); }, fail); }}><FileText size={14} /></IconBtn>
     </div>
   </div>;

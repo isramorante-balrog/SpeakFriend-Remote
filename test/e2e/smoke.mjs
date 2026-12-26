@@ -1,5 +1,5 @@
 // End to end check of the real app, on any system, against an SSH server started here.
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { call, createVault, launch, step } from './driver.mjs';
@@ -94,13 +94,72 @@ await step('Azure opens in its own signed in space, with popups, clipboard and k
   const r = await js('navigator.clipboard.readText().then(()=>"ok",e=>e.name).then(c=>({c,got:window.got,moves:window.moves,ua:/electron|speakfriend|rdp-manager/i.test(navigator.userAgent),node:typeof require}))');
   if (r.c !== 'ok' || r.got !== 'token' || !r.moves || r.ua || r.node !== 'undefined') throw new Error(JSON.stringify(r));
 });
+const mark = path.join(dir, 'before.txt'), before = `echo hola > "${mark}"`;
+await step('a command before connecting, and a recording that plays back', async () => {
+  const i = (await call(page, 'doc:get')).items.find(i => i.name === 'Demo');
+  await call(page, 'doc:settings', { confirmClose: false });
+  await call(page, 'doc:saveItems', [{ ...i, id: 'rec', name: 'Grabada', password: 'Secreta-1', options: { before, autoRecord: true } }, { ...i, id: 'dos', name: 'Dos', password: 'Secreta-1' }]);
+  await page.locator('.node', { hasText: 'Grabada' }).dblclick();
+  await page.waitForSelector('.tab:has-text("Grabada") .recd'); await seen(/listo\$/);
+  if (!existsSync(mark)) throw new Error('the command did not run');
+  await page.keyboard.type('queda grabado'); await seen(/queda grabado/);
+  await page.locator('.tab', { hasText: 'Grabada' }).locator('.ib').first().click();
+  await X('Activity and recordings').click();
+  await page.locator('.log td', { hasText: 'Grabada' }).first().waitFor();
+  await page.locator('.tabsrow button', { hasText: 'Recordings' }).click();
+  await X('Play').click();
+  for (let n = 0; n < 60; n++) { if (/queda grabado/.test(await page.locator('.dialog .xterm-rows').last().innerText().catch(() => ''))) { await page.keyboard.press('Escape'); await page.keyboard.press('Escape'); return; } await page.waitForTimeout(100); }
+  throw new Error('the recording does not show what was typed');
+});
+await step('one command on several servers', async () => {
+  await page.locator('.node', { hasText: 'Grabada' }).click();
+  await page.locator('.node', { hasText: 'Dos' }).click({ modifiers: [process.platform === 'darwin' ? 'Meta' : 'Control'] });
+  await page.locator('.node', { hasText: 'Dos' }).click({ button: 'right' });
+  await page.locator('.menu button', { hasText: 'Run a command' }).click();
+  await page.locator('.dialog textarea').fill('hostname');
+  await page.locator('.dialog footer .primary').click();
+  await page.locator('.dialog footer', { hasText: '2/2' }).waitFor();
+  await page.locator('.bulk summary').last().click();
+  await page.locator('.bulk', { hasText: /server-\d+/ }).waitFor();
+  await page.keyboard.press('Escape');
+});
+await step('a shared list travels to another person, who cannot change it', async () => {
+  const file = path.join(dir, 'equipo.sfteam'), other = await launch();
+  try {
+    await createVault(other.page);
+    for (const x of [app, other.app]) await x.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ filePath: p }); dialog.showOpenDialog = async () => ({ filePaths: [p] }); }, file);
+    const { id } = await call(page, 'team:create', 'Infra', 'Ana');
+    await call(page, 'doc:saveItems', [{ ...(await call(page, 'doc:get')).items.find(i => i.id === 'dos'), id: 'comun', name: 'Compartida', parentId: `team:${id}`, options: { before: 'exit 0 # other' } }]);
+    const code = await call(page, 'team:invite', id, 'Vera', 'viewer');
+    await call(other.page, 'team:join', file, code);
+    await other.page.locator('.node', { hasText: 'Compartida' }).waitFor();
+    const i = (await call(other.page, 'doc:get')).items.find(i => i.id === 'comun');
+    if (!await call(other.page, 'doc:saveItems', [{ ...i, host: 'x' }]).then(() => false, e => /TEAM_/.test(e.message))) throw new Error('a viewer changed the list');
+    await other.page.locator('.node', { hasText: 'Compartida' }).dblclick();
+    await other.page.locator('.dialog pre', { hasText: 'exit 0 # other' }).waitFor();
+    await other.page.locator('.dialog button', { hasText: /Do not run|No ejecutar/ }).click();
+    await call(page, 'team:remove', id, (await call(page, 'team:members', id)).find(m => m.name === 'Vera').id);
+    await other.page.locator('.node', { hasText: 'Compartida' }).waitFor({ state: 'detached' });
+  } finally { await other.app.close(); }
+});
 await app.close();
+// As if this vault had arrived from another computer.
+rmSync(path.join(profile, 'trusted-commands.json')); rmSync(mark, { force: true });
 await step('reopen: locked, nothing readable, data intact', async () => {
   if (/Demo|demo|Secreta|Importado/.test(readFileSync(path.join(profile, 'vault.json'), 'utf8'))) throw new Error('the vault leaks data');
   ({ app, page } = await launch(profile));
   await page.locator('.gate input[type=password]').fill('Maestra-123'); await page.keyboard.press('Enter');
   await page.locator('.node', { hasText: 'Demo' }).waitFor();
-  await app.close();
 });
+await step('a command that came with the vault asks first', async () => {
+  page.setDefaultTimeout(20000);
+  await page.locator('.node', { hasText: 'Grabada' }).dblclick();
+  await page.locator('.dialog pre', { hasText: 'before.txt' }).waitFor();
+  if (existsSync(mark)) throw new Error('it ran without asking');
+  await page.locator('.dialog button', { hasText: 'Run and remember' }).click();
+  await page.waitForSelector('.tab .dot.open');
+  if (!existsSync(mark)) throw new Error('it did not run after the yes');
+});
+await app.close();
 if (errors.length) { console.log('page errors:', errors); process.exitCode = 1; }
 process.exit();

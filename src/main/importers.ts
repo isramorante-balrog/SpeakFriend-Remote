@@ -56,7 +56,7 @@ export function fromMremoteng(text: string, password?: string): ImportResult {
       port: Number(n['@Port']) || PROTOCOLS[protocol].port, username, domain: str(n['@Domain']),
       credMode: inherits ? 'inherit' : folder && !username && !n['@Password'] ? 'inherit' : 'own',
       notes: str(n['@Descr']), mac: str(n['@MacAddress']) || undefined,
-      options: protocol === 'web' ? { url: /^https?:/i.test(host) ? host : `${str(n['@Protocol']).toLowerCase()}://${host}` } : protocol === 'rdp' && !folder ? { rdpNla: n['@UseCredSsp'] === undefined || yes(n['@UseCredSsp']) } : {},
+      options: protocol === 'web' ? { url: /^https?:/i.test(host) ? host : `${str(n['@Protocol']).toLowerCase()}://${host}` } : protocol === 'rdp' && !folder ? { rdpNla: n['@UseCredSsp'] === undefined || yes(n['@UseCredSsp']), ...(str(n['@RDGatewayHostname']) && !/^never$/i.test(str(n['@RDGatewayUsageMethod'])) ? { gatewayHost: str(n['@RDGatewayHostname']), gatewayAuth: /^no$/i.test(str(n['@RDGatewayUseConnectionCredentials'])) ? 'ask' as const : 'same' as const } : {}) } : {},
     });
     if (it.credMode === 'own') it.password = secret(n['@Password']);
     items.push(it);
@@ -106,8 +106,14 @@ export function fromRdpFile(text: string, name: string): ImportResult {
   const bs = username.indexOf('\\');
   if (bs > 0) { domain = username.slice(0, bs); username = username.slice(bs + 1); }
   return {
-    items: [newItem({ name, host, port, username, domain, credMode: 'ask', options: { rdpNla: v.get('enablecredsspsupport') !== '0' } })],
-    warnings: v.get('gatewayhostname') ? ['This connection uses an RD Gateway: open it with the native client, or reach it through an SSH jump host.'] : [],
+    items: [newItem({ name, host, port, username, domain, credMode: 'ask', options: {
+      rdpNla: v.get('enablecredsspsupport') !== '0',
+      // Methods 0 and 4 keep the name of a gateway that is not in use.
+      ...(v.get('gatewayhostname') && !['0', '4'].includes(v.get('gatewayusagemethod') ?? '1') ? { gatewayHost: v.get('gatewayhostname'), gatewayAuth: v.get('promptcredentialonce') === '0' ? 'ask' as const : 'same' as const } : {}),
+      ...(v.get('audiocapturemode') === '1' ? { rdpMic: true } : {}),
+      ...(v.get('use multimon') === '1' ? { allMonitors: true } : {}),
+    } })],
+    warnings: [],
   };
 }
 
@@ -253,5 +259,5 @@ export function detect(name: string, text: string, password?: string): ImportRes
 export function toRdpFile(i: Item, username: string, domain: string): string {
   const clean = (s: string) => s.replace(/[\r\n]/g, '');
   const host = i.host.includes(':') ? `[${i.host}]` : i.host;
-  return [`full address:s:${clean(host)}:${i.port}`, `username:s:${clean(domain ? `${domain}\\${username}` : username)}`, 'screen mode id:i:2', 'use multimon:i:0', `audiomode:i:${i.options.rdpSound === false ? 2 : 0}`, 'redirectclipboard:i:1', 'redirectprinters:i:1', `drivestoredirect:s:${(i.options.drives ?? []).map(d => d.path).filter(d => /^[a-z]:\\?$/i.test(d)).map(d => d[0]!.toUpperCase() + ':\\;').join('')}`, `enablecredsspsupport:i:${i.options.rdpNla === false ? 0 : 1}`, 'authentication level:i:2', 'prompt for credentials:i:0', 'smart sizing:i:1', 'dynamic resolution:i:1', ''].join('\r\n');
+  return [`full address:s:${clean(host)}:${i.port}`, `username:s:${clean(domain ? `${domain}\\${username}` : username)}`, 'screen mode id:i:2', `use multimon:i:${i.options.allMonitors ? 1 : 0}`, `audiomode:i:${i.options.rdpSound === false ? 2 : 0}`, `audiocapturemode:i:${i.options.rdpMic ? 1 : 0}`, 'redirectclipboard:i:1', 'redirectprinters:i:1', `drivestoredirect:s:${(i.options.drives ?? []).map(d => d.path).filter(d => /^[a-z]:\\?$/i.test(d)).map(d => d[0]!.toUpperCase() + ':\\;').join('')}`, `enablecredsspsupport:i:${i.options.rdpNla === false ? 0 : 1}`, 'authentication level:i:2', 'prompt for credentials:i:0', ...(i.options.gatewayHost ? [`gatewayhostname:s:${clean(i.options.gatewayHost)}`, 'gatewayusagemethod:i:1', 'gatewayprofileusagemethod:i:1', `promptcredentialonce:i:${(i.options.gatewayAuth ?? 'same') === 'same' ? 1 : 0}`] : []), 'smart sizing:i:1', 'dynamic resolution:i:1', ''].join('\r\n');
 }

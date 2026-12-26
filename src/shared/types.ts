@@ -1,4 +1,4 @@
-export type Protocol = 'rdp' | 'vnc' | 'ssh' | 'telnet' | 'sftp' | 'ftp' | 'ftps' | 'local' | 'web' | 'avd';
+export type Protocol = 'rdp' | 'vnc' | 'ssh' | 'telnet' | 'sftp' | 'ftp' | 'ftps' | 'local' | 'web' | 'avd' | 'serial' | 's3' | 'smb';
 export type Lang = 'es' | 'en';
 
 export interface ProtoInfo { label: string; port: number; kind: 'desktop' | 'terminal' | 'files' | 'web'; color: string }
@@ -8,9 +8,12 @@ export const PROTOCOLS: Record<Protocol, ProtoInfo> = {
   ssh: { label: 'SSH', port: 22, kind: 'terminal', color: '#3ecf8e' },
   telnet: { label: 'Telnet', port: 23, kind: 'terminal', color: '#c9b458' },
   local: { label: 'Local', port: 0, kind: 'terminal', color: '#9aa4b2' },
+  serial: { label: 'Serial', port: 0, kind: 'terminal', color: '#d98cc8' },
   sftp: { label: 'SFTP', port: 22, kind: 'files', color: '#2bb8c4' },
   ftp: { label: 'FTP', port: 21, kind: 'files', color: '#e58f4e' },
   ftps: { label: 'FTPS', port: 21, kind: 'files', color: '#e5708a' },
+  s3: { label: 'S3', port: 443, kind: 'files', color: '#e0a13c' },
+  smb: { label: 'Windows', port: 445, kind: 'files', color: '#5aa9e6' },
   web: { label: 'Web', port: 443, kind: 'web', color: '#7f9cf5' },
   avd: { label: 'Azure', port: 443, kind: 'web', color: '#2aa7f0' },
 };
@@ -34,6 +37,16 @@ export interface ConnOptions {
   /** Folders of this computer that the remote desktop sees as drives. */
   drives?: { path: string; readOnly?: boolean }[];
   rdpSound?: boolean;
+  /** Off unless asked for: the remote computer could listen. */
+  rdpMic?: boolean;
+  /** What the remote computer prints arrives here as a PDF, or as PostScript for servers without the PDF driver. */
+  rdpPrinter?: 'pdf' | 'ps';
+  /** RD Gateway, "host" or "host:port". */
+  gatewayHost?: string;
+  gatewayAuth?: 'same' | 'saved' | 'ask';
+  gatewayCredentialId?: string;
+  /** Use every monitor of this computer. */
+  allMonitors?: boolean;
   /** Send a harmless signal now and then so the session does not lock or close. */
   keepAwake?: boolean;
   keepEvery?: number;
@@ -53,8 +66,26 @@ export interface ConnOptions {
   remotePath?: string;
   localPath?: string;
   ftpsImplicit?: boolean;
+  // S3
+  region?: string;
+  /** The bucket goes in the name of the server, as Amazon does, and not in the path. */
+  bucketHost?: boolean;
+  plainHttp?: boolean;
+  // serial
+  baud?: number;
+  dataBits?: 5 | 6 | 7 | 8;
+  stopBits?: 1 | 1.5 | 2;
+  parity?: 'none' | 'even' | 'odd' | 'mark' | 'space';
+  flow?: 'none' | 'hardware' | 'software';
   // local
   shell?: string;
+  // every session
+  /** Commands of this computer that run around the session. */
+  before?: string;
+  after?: string;
+  /** Connect even if the command before fails. */
+  beforeOptional?: boolean;
+  autoRecord?: boolean;
   // web
   url?: string;
 }
@@ -83,6 +114,9 @@ export interface Item {
   favorite: boolean;
   color?: string;
   lastUsed?: number;
+  /** Shared list it belongs to, and who changed it last there. */
+  team?: string;
+  by?: string;
   options: ConnOptions;
 }
 
@@ -97,7 +131,31 @@ export interface Credential {
   privateKey?: string;
   hasKey?: boolean;
   passphrase?: string;
+  /** The password lives in a password manager and is read each time. */
+  source?: SecretSource;
+  /** What to look for there: an entry, or the command to run. */
+  ref?: string;
+  /** KeePass database, or a 1Password vault. */
+  store?: string;
+  team?: string;
+  by?: string;
 }
+export type SecretSource = 'op' | 'bw' | 'keepassxc' | 'pass' | 'command';
+
+/** A list of connections shared through a file, as this member sees it. */
+export type TeamRole = 'owner' | 'editor' | 'viewer';
+export interface Team {
+  id: string; updatedAt: number; name: string; file: string;
+  member: string; memberName: string; role: TeamRole;
+  /** The key that signs the list of members. It never changes, so nobody else can take over the list. */
+  owner: string;
+  /** Private keys of this member. The UI never receives them. */
+  sign?: string; open?: string;
+  /** Version of the member list last seen: an older file cannot bring a removed member back. */
+  rev: number;
+  status?: 'ok' | 'missing' | 'out' | 'error'; detail?: string; at?: number;
+}
+export interface TeamMember { id: string; name: string; role: TeamRole; addedAt: number }
 
 export interface Snippet { id: string; updatedAt: number; name: string; body: string }
 
@@ -109,7 +167,8 @@ export interface Tunnel {
 
 export interface KnownHost { fingerprint: string; kind: 'ssh' | 'tls'; addedAt: number }
 
-export interface HistoryEntry { at: number; itemId: string; name: string; protocol: Protocol; host: string; ok: boolean; detail?: string }
+export interface HistoryEntry { at: number; itemId: string; name: string; protocol: Protocol; host: string; ok: boolean; detail?: string; /** Empty for a connection. */ action?: 'transfer' | 'command' | 'script' | 'export' | 'reveal' | 'record' | 'print' | 'team'; /** How long it lasted, in milliseconds. */ ms?: number }
+export const HISTORY_MAX = 5000;
 
 export interface Settings {
   lang: Lang;
@@ -126,10 +185,13 @@ export interface Settings {
   sshMonitor: boolean;
   checkUpdates: boolean;
   keepAwake: boolean;
+  recordAll: boolean;
+  /** Days that recordings are kept. 0 keeps them. */
+  recordDays: number;
 }
 export const DEFAULT_SETTINGS: Settings = {
   lang: 'es', theme: 'dark', fontSize: 14, termTheme: 'ember', copyOnSelect: true, rightClickPaste: true,
-  confirmMultilinePaste: true, scrollback: 10000, autoLockMinutes: 0, hostKeyPolicy: 'ask', confirmClose: true, sshMonitor: true, checkUpdates: true, keepAwake: false,
+  confirmMultilinePaste: true, scrollback: 10000, autoLockMinutes: 0, hostKeyPolicy: 'ask', confirmClose: true, sshMonitor: true, checkUpdates: true, keepAwake: false, recordAll: false, recordDays: 0,
 };
 
 export interface Doc {
@@ -139,6 +201,9 @@ export interface Doc {
   tunnels: Tunnel[];
   knownHosts: Record<string, KnownHost>;
   history: HistoryEntry[];
+  teams: Team[];
+  /** Personal credentials for shared connections, by item. They never reach the shared file. */
+  mine: Record<string, string>;
   settings: Settings;
   settingsAt: number;
   /** Tombstones, so a synced copy does not bring deleted entries back. */
@@ -168,8 +233,14 @@ export interface HostStats { cpu: number; mem: number; memTotal: number; disk: n
 export type PromptReq =
   | { type: 'trust'; kind: 'ssh' | 'tls'; host: string; fingerprint: string; previous?: string; detail?: string }
   | { type: 'credentials'; host: string; username: string; needUser: boolean }
+  | { type: 'notice'; host: string; text: string }
+  | { type: 'run'; name: string; command: string; why: 'before' | 'after' | 'secret' | 'local'; shared: boolean }
   | { type: 'interactive'; host: string; title: string; prompts: { prompt: string; echo: boolean }[] };
-export type PromptRes = null | { trust?: 'once' | 'always'; username?: string; password?: string; answers?: string[] };
+export type PromptRes = null | { ok?: true; trust?: 'once' | 'always'; username?: string; password?: string; answers?: string[] };
+
+export interface Recording { file: string; name: string; at: number; size: number; kind: 'term' | 'desk' }
+export interface BulkResult { id: string; name: string; status: 'running' | 'ok' | 'error'; code?: number; output: string; ms?: number }
+export interface Screen { id: string; x: number; y: number; width: number; height: number; scale: number; here: boolean }
 
 /** Open sessions on their way from the app window to the browser or back. */
 export interface Handoff { tabs: { item: Item; as: Protocol; keep?: boolean }[]; layout: string }
@@ -223,10 +294,39 @@ export interface Rpc {
   'term:resize': (sid: string, cols: number, rows: number) => void;
   'term:ack': (sid: string, bytes: number) => void;
   'term:close': (sid: string) => void;
+  'term:break': (sid: string) => void;
   'term:log': (sid: string, on: boolean) => string | null;
   'desk:open': (sid: string, itemId: string) => DesktopTicket;
-  'desk:result': (itemId: string, ok: boolean, detail?: string) => void;
+  'desk:result': (itemId: string, ok: boolean, detail?: string, sid?: string) => void;
   'desk:native': (itemId: string) => string;
+  'desk:print': (sid: string, job: number, data: Uint8Array | null, kind: 'pdf' | 'ps') => string | null;
+  'desk:mic': () => boolean;
+  'screen:list': () => Screen[];
+  'screen:full': (on: boolean) => void;
+  'serial:list': () => { path: string; name: string }[];
+  'bulk:run': (run: string, ids: string[], command: string) => void;
+  'bulk:stop': (run: string) => void;
+  'rec:term': (sid: string, on: boolean) => string | null;
+  'rec:begin': (sid: string, itemId: string) => string;
+  'rec:write': (id: string, data: Uint8Array) => void;
+  'rec:end': (id: string) => void;
+  'rec:list': () => Recording[];
+  'rec:read': (file: string, at: number) => Uint8Array;
+  'rec:delete': (file: string) => Recording[];
+  'rec:folder': () => void;
+  'log:list': () => HistoryEntry[];
+  'log:export': () => string | null;
+  'secret:check': (c: Credential) => { username: string };
+  'app:pickFile': (kind: 'kdbx' | 'team') => string | null;
+  'team:create': (name: string, memberName: string) => { doc: Doc; id: string } | null;
+  'team:join': (file: string, code: string) => { doc: Doc; id: string };
+  'team:members': (id: string) => TeamMember[];
+  'team:invite': (id: string, name: string, role: TeamRole) => string;
+  'team:role': (id: string, member: string, role: TeamRole) => TeamMember[];
+  'team:remove': (id: string, member: string) => TeamMember[];
+  'team:sync': (id: string) => Doc;
+  'team:leave': (id: string) => Doc;
+  'team:mine': (itemId: string, credentialId: string) => Doc;
   'fs:open': (sid: string, itemId: string) => { cwd: string; local: string };
   'fs:close': (sid: string) => void;
   'fs:list': (sid: string, side: 'local' | 'remote', path: string) => { path: string; entries: FileEntry[] };
@@ -286,6 +386,8 @@ export interface Events {
   'term:stats': [sid: string, stats: HostStats];
   'fs:state': [sid: string, state: 'closed', detail?: string];
   'transfer': [t: TransferState];
+  'bulk': [run: string, r: BulkResult];
+  'rec': [sid: string, on: boolean];
   'tunnel': [t: TunnelState];
   'prompt': [id: string, req: PromptReq];
   'doc': [doc: Doc];
@@ -328,7 +430,11 @@ export function parseQuick(text: string): Item | null {
     try { const u = new URL(s); return newItem({ protocol: u.host === new URL(AVD_HOME).host ? 'avd' : 'web', name: u.host, host: u.hostname, port: Number(u.port) || (u.protocol === 'https:' ? 443 : 80), options: { url: s }, credMode: 'ask' }); } catch { return null; }
   }
   let protocol: Protocol | undefined;
-  const m = /^(rdp|vnc|ssh|telnet|sftp|ftps|ftp)(?::\/\/|\s+)/i.exec(s);
+  const com = /^(?:serial(?::\/\/|\s+))?((?:COM\d+|\/dev\/(?:tty|cu)[\w./-]+))(?:[\s,:]+(\d+))?$/i.exec(s);
+  if (com) return newItem({ protocol: 'serial', name: com[1]!, host: com[1]!, options: com[2] ? { baud: Number(com[2]) } : {}, credMode: 'ask' });
+  const share = /^\\\\([^\\/\s]+)(?:\\(.*))?$/.exec(s);
+  if (share) return newItem({ protocol: 'smb', name: s, host: share[1]!, options: share[2] ? { remotePath: '/' + share[2].replace(/\\/g, '/') } : {}, credMode: 'ask' });
+  const m = /^(rdp|vnc|ssh|telnet|sftp|ftps|ftp|smb)(?::\/\/|\s+)/i.exec(s);
   if (m) { protocol = m[1]!.toLowerCase() as Protocol; s = s.slice(m[0].length).trim().replace(/\/+$/, ''); }
   let username = '', domain = '', port = 0;
   const pm = /\s+-p\s*(\d+)/.exec(s);

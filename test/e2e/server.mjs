@@ -13,7 +13,7 @@ export const ssh = new Server({ hostKeys: [key] }, c => {
   c.on('authentication', a => a.method === 'password' && a.username === 'demo' && a.password === 'Secreta-1' ? a.accept() : a.reject(['password']));
   c.on('session', acc => {
     const s = acc();
-    s.on('pty', a => a?.()); s.on('window-change', a => a?.()); s.on('exec', (_a, rej) => rej());
+    s.on('pty', a => a?.()); s.on('window-change', a => a?.()); s.on('exec', (acc2, rej, i) => { if (!/^hostname/.test(i.command)) return rej(); const ch = acc2(); ch.write('server-' + c._sock.remotePort + '\n'); ch.exit(0); ch.end(); });
     s.on('shell', a => { const ch = a(); ch.write('listo$ '); ch.on('data', d => { const t = d.toString().replace(/\r/g, '\r\n'); ch.write(t); if (/exit/.test(t)) ch.end(); }); });
     s.on('sftp', a => {
       const f = a(); let done = false; const attrs = { mode: 0o100644, uid: 0, gid: 0, size: FILE.length, atime: 1, mtime: 1 };

@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_SETTINGS, type Doc } from '../shared/types.ts';
+import { DEFAULT_SETTINGS, HISTORY_MAX, type Doc } from '../shared/types.ts';
 
 /** scrypt cost: about 128 MB of memory per guess. */
 const KDF = { N: 131072, r: 8, p: 1 };
@@ -39,7 +39,7 @@ export function deriveKey(password: string, salt: Buffer, k = KDF): Promise<Buff
 }
 
 export const emptyDoc = (): Doc => ({
-  items: [], credentials: [], snippets: [], tunnels: [], knownHosts: {}, history: [],
+  items: [], credentials: [], snippets: [], tunnels: [], knownHosts: {}, history: [], teams: [], mine: {},
   settings: { ...DEFAULT_SETTINGS }, settingsAt: 0, deleted: {},
 });
 
@@ -62,7 +62,9 @@ export function mergeDocs(a: Doc, b: Doc): Doc {
     snippets: newest(a.snippets, b.snippets, deleted),
     tunnels: newest(a.tunnels, b.tunnels, deleted),
     knownHosts: { ...b.knownHosts, ...a.knownHosts },
-    history: [...hist.values()].sort((x, y) => y.at - x.at).slice(0, 500),
+    history: [...hist.values()].sort((x, y) => y.at - x.at).slice(0, HISTORY_MAX),
+    teams: newest(a.teams, b.teams, deleted),
+    mine: { ...b.mine, ...a.mine },
     settings: b.settingsAt > a.settingsAt ? b.settings : a.settings,
     settingsAt: Math.max(a.settingsAt, b.settingsAt),
     deleted,

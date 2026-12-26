@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron';
+import type { Creds } from './resolve.ts';
 import type { Doc, Events, PromptReq, PromptRes, Settings } from '../shared/types.ts';
 
 /** What the session engines need from the app. Kept small so tests can provide their own. */
@@ -8,6 +9,8 @@ export interface Ctx {
   prompt(to: Peer, req: PromptReq): Promise<PromptRes>;
   remember(key: string, fingerprint: string, kind: 'ssh' | 'tls'): Promise<void>;
   logDir(): string;
+  /** Reads the password of a credential that lives in a password manager. */
+  secret(peer: Peer, c: Creds): Promise<Creds>;
 }
 export type Peer = Pick<WebContents, 'send' | 'isDestroyed'>;
 

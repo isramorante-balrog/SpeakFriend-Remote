@@ -7,14 +7,16 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { Item } from '../shared/types.ts';
 import { checkTrust, errText, type Ctx, type Peer } from './context.ts';
 import { buildError, buildResponse, negotiation, parseRequest, setAutologon } from './rdcleanpath.ts';
-import { Cancelled, openSocket } from './ssh.ts';
+import { throughGateway } from './rdgateway.ts';
+import { gatewayCreds, type Creds } from './resolve.ts';
+import { askCreds, Cancelled, openSocket } from './ssh.ts';
 
 const RDP_FAILURES: Record<number, string> = {
   1: 'The server requires TLS', 2: 'The server does not allow TLS', 3: 'The server has no TLS certificate',
   4: 'Inconsistent security flags', 5: 'The server requires network level authentication (NLA)', 6: 'The server requires TLS with user authentication',
 };
 
-interface Ticket { item: Item; peer: Peer; until: number }
+interface Ticket { sid: string; item: Item; peer: Peer; until: number; creds: Creds }
 
 /** One TPKT frame: the X.224 answer may arrive split or with more bytes behind it. */
 export function readTpkt(s: Duplex, timeout = 15000): Promise<Buffer> {
@@ -48,7 +50,7 @@ export class Gateway {
   private live = new Set<WebSocket>();
   /** Last failure per ticket, because the RDP engine only reports a generic code. */
   private errors = new Map<string, string>();
-  constructor(private ctx: Ctx) {}
+  constructor(private ctx: Ctx, private gone: (sid: string, why?: string) => void = () => {}) {}
 
   async listen(): Promise<void> {
     this.server.on('upgrade', (req, sock, head) => {
@@ -58,7 +60,7 @@ export class Gateway {
       if (!t || t.until < Date.now()) { sock.destroy(); return; }
       this.wss.handleUpgrade(req, sock, head, ws => {
         this.live.add(ws);
-        ws.on('close', () => this.live.delete(ws));
+        ws.on('close', () => { this.live.delete(ws); this.gone(t.sid); });
         const run = t.item.protocol === 'rdp' ? this.rdp(ws, t) : this.raw(ws, t);
         run.catch(e => {
           this.errors.set(id, e instanceof Cancelled ? 'CANCELLED' : errText(e));
@@ -69,10 +71,10 @@ export class Gateway {
     await new Promise<void>((ok, no) => { this.server.once('error', no); this.server.listen(0, '127.0.0.1', ok); });
   }
 
-  ticket(peer: Peer, item: Item): string {
+  ticket(peer: Peer, sid: string, item: Item, creds: Creds): string {
     const id = randomBytes(24).toString('hex');
     for (const [k, t] of this.tickets) if (t.until < Date.now()) this.tickets.delete(k);
-    this.tickets.set(id, { item, peer, until: Date.now() + 60000 });
+    this.tickets.set(id, { sid, item, creds, peer, until: Date.now() + 60000 });
     return `ws://127.0.0.1:${(this.server.address() as AddressInfo).port}/${id}`;
   }
 
@@ -103,12 +105,20 @@ export class Gateway {
     for (const d of early) s.write(d);
   }
 
+  /** Straight to the computer, across SSH jump hosts, or through its RD Gateway. */
+  private async reach(t: Ticket): Promise<Duplex> {
+    if (!t.item.options.gatewayHost) return openSocket(this.ctx, t.peer, t.item);
+    const ask = gatewayCreds(this.ctx.doc(), t.item, t.creds), c = ask === t.creds ? ask : await askCreds(this.ctx, t.peer, { ...t.item, host: t.item.options.gatewayHost, port: 443 }, ask);
+    if (!c) throw new Cancelled();
+    return throughGateway(this.ctx, t.peer, t.item, c);
+  }
+
   private async rdp(ws: WebSocket, t: Ticket): Promise<void> {
     const first = await new Promise<Buffer>((ok, no) => { ws.once('message', d => ok(d as Buffer)); ws.once('close', () => no(new Error('Closed'))); });
     const req = parseRequest(first);
     // The destination is the one stored in the ticket, never the one in the message.
     const { host, port, options } = t.item;
-    const sock = await openSocket(this.ctx, t.peer, t.item);
+    const sock = await this.reach(t);
     ws.once('close', () => sock.destroy());
     try {
       if (req.pcb) sock.write(req.pcb);

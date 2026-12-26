@@ -1,29 +1,49 @@
 import { useEffect, useState } from 'react';
 import { KeyRound, Pencil, Play, Plus, Square, Trash2, Waypoints } from 'lucide-react';
-import { uid, type Credential, type Snippet, type Tunnel } from '../../shared/types.ts';
+import { uid, type Credential, type SecretSource, type Snippet, type Tunnel } from '../../shared/types.ts';
 import { call, explain, L } from '../bridge.ts';
 import { act, ask, closeModal, confirm, fail, get, inputs, setDoc, toast, useStore } from '../store.ts';
 import { Check, Dialog, Field, IconBtn } from '../ui/kit.tsx';
 import { Secret } from './Edit.tsx';
 
 const remove = (kind: 'credentials' | 'snippets' | 'tunnels', id: string, name: string, body: string) => async () => { if (await confirm(L(`¿Eliminar "${name}"?`, `Delete "${name}"?`), body, L('Eliminar', 'Delete'), true)) setDoc(await call('doc:remove', kind, id)); };
+const SOURCE: Partial<Record<SecretSource, string>> = { op: '1Password', bw: 'Bitwarden', keepassxc: 'KeePass', pass: 'pass' };
 const Empty = ({ children }: { children: string }) => <p className="none">{children}</p>;
 
+const TOOLS: Record<SecretSource, { entry: () => string; hint: () => string }> = {
+  op: { entry: () => L('Entrada', 'Item'), hint: () => L('Nombre de la entrada, o una referencia op://bóveda/entrada/campo. Necesita la herramienta "op" de 1Password con la integración de escritorio activada.', 'Name of the item, or a reference op://vault/item/field. Needs the 1Password "op" tool with desktop integration turned on.') },
+  bw: { entry: () => L('Entrada', 'Item'), hint: () => L('Nombre o id de la entrada. Necesita la herramienta "bw" con la sesión iniciada (bw login).', 'Name or id of the item. Needs the "bw" tool, signed in (bw login).') },
+  keepassxc: { entry: () => L('Entrada', 'Entry'), hint: () => L('Grupo y título, como Servidores/web 1. Necesita KeePassXC instalado.', 'Group and title, as in Servers/web 1. Needs KeePassXC installed.') },
+  pass: { entry: () => L('Entrada', 'Entry'), hint: () => L('Como servidores/web. Usa el programa pass y tu llave GPG.', 'As in servers/web. Uses the pass program and your GPG key.') },
+  command: { entry: () => L('Comando', 'Command'), hint: () => L('La primera línea que escriba es la contraseña. Puede agregar otra con "user: nombre".', 'The first line it prints is the password. It may add another with "user: name".') },
+};
+function Outside({ e, setE }: { e: Credential; setE: (c: Credential) => void }) {
+  const t = TOOLS[e.source!], [busy, setBusy] = useState(false);
+  return <>{e.source === 'keepassxc' && <Field label={L('Base de datos (.kdbx)', 'Database (.kdbx)')} wide><div className="secret"><input value={e.store ?? ''} spellCheck={false} onChange={x => setE({ ...e, store: x.target.value })} /><button type="button" onClick={act(async () => { const f = await call('app:pickFile', 'kdbx'); if (f) setE({ ...e, store: f }); })}>{L('Elegir', 'Choose')}</button></div></Field>}
+    {e.source === 'op' && <Field label={L('Bóveda de 1Password', '1Password vault')} wide><input value={e.store ?? ''} placeholder={L('Opcional', 'Optional')} spellCheck={false} onChange={x => setE({ ...e, store: x.target.value })} /></Field>}
+    <Field label={t.entry()} wide hint={t.hint()}><input className={e.source === 'command' ? 'code' : ''} value={e.ref ?? ''} spellCheck={false} onChange={x => setE({ ...e, ref: x.target.value })} /></Field>
+    <p className="lead wide">{L('Se lee cada vez que conectas y nunca se guarda aquí. Si dejas el usuario vacío, se toma el de la entrada.', 'It is read each time you connect and never saved here. Leave the username empty to use the one in the entry.')}</p>
+    <div className="row"><button type="button" disabled={busy || !e.ref?.trim()} onClick={() => { setBusy(true); call('secret:check', e).then(r => toast(L(`Funciona. Usuario: ${r.username || 'ninguno'}`, `It works. Username: ${r.username || 'none'}`)), fail).finally(() => setBusy(false)); }}>{busy ? L('Leyendo', 'Reading') : L('Probar', 'Test')}</button></div></>;
+}
+
 export function CredentialsDialog() {
-  const list = useStore(s => s.doc!.credentials), items = useStore(s => s.doc!.items);
+  const list = useStore(s => s.doc!.credentials), items = useStore(s => s.doc!.items), all = useStore(s => s.doc!.teams), teams = all.filter(t => t.role !== 'viewer');
   const [e, setE] = useState<Credential | null>(null);
-  if (e) return <Dialog title={L('Credencial', 'Credential')} onClose={() => setE(null)} onSubmit={() => { if (!e.name.trim()) { toast(L('Ponle un nombre.', 'Give it a name.'), 'error'); return; } call('doc:saveCredential', { ...e, name: e.name.trim() }).then(d => { setDoc(d); setE(null); }, fail); }}
+  if (e) return <Dialog title={L('Credencial', 'Credential')} onClose={() => setE(null)} onSubmit={() => { if (!e.name.trim()) { toast(L('Ponle un nombre.', 'Give it a name.'), 'error'); return; } if (e.source && !e.ref?.trim()) { toast(L('Escribe qué entrada hay que leer.', 'Enter which entry to read.'), 'error'); return; } call('doc:saveCredential', { ...e, name: e.name.trim() }).then(d => { setDoc(d); setE(null); }, fail); }}
     foot={<><i /><button type="button" onClick={() => setE(null)}>{L('Volver', 'Back')}</button><button className="primary">{L('Guardar', 'Save')}</button></>}><div className="grid">
       <Field label={L('Nombre', 'Name')} wide><input autoFocus value={e.name} onChange={x => setE({ ...e, name: x.target.value })} /></Field>
       <Field label={L('Usuario', 'Username')}><input value={e.username} spellCheck={false} onChange={x => setE({ ...e, username: x.target.value })} /></Field><Field label={L('Dominio', 'Domain')}><input value={e.domain} placeholder={L('Opcional', 'Optional')} spellCheck={false} onChange={x => setE({ ...e, domain: x.target.value })} /></Field>
-      <Field label={L('Contraseña', 'Password')} wide><Secret value={e.password} saved={e.hasPassword} onChange={v => setE({ ...e, password: v })} reveal={() => call('secret:reveal', 'credential', e.id)} /></Field>
+      <Field label={L('Dónde está la contraseña', 'Where the password is')} wide><select value={e.source ?? ''} onChange={x => setE({ ...e, source: (x.target.value || undefined) as SecretSource | undefined })}><option value="">{L('En esta bóveda', 'In this vault')}</option><option value="op">1Password</option><option value="bw">Bitwarden</option><option value="keepassxc">KeePass / KeePassXC</option><option value="pass">pass</option><option value="command">{L('La da un comando de este equipo', 'A command on this computer gives it')}</option></select></Field>
+      {e.source && <Outside e={e} setE={setE} />}
+      {!e.source && <><Field label={L('Contraseña', 'Password')} wide><Secret value={e.password} saved={e.hasPassword} onChange={v => setE({ ...e, password: v })} reveal={() => call('secret:reveal', 'credential', e.id)} /></Field>
       <Field label={L('Llave privada SSH', 'SSH private key')} wide hint={L('Pega la llave o carga el archivo. Formatos OpenSSH, PEM y PuTTY (.ppk).', 'Paste the key or load the file. OpenSSH, PEM and PuTTY (.ppk) formats.')}><textarea className="code" rows={4} spellCheck={false} value={e.privateKey ?? ''} placeholder={e.hasKey && e.privateKey === undefined ? L('Guardada, sin cambios', 'Saved, unchanged') : '-----BEGIN OPENSSH PRIVATE KEY-----'} onChange={x => setE({ ...e, privateKey: x.target.value })} /></Field>
       <Field label={L('Cargar llave', 'Load key')}><input type="file" onChange={x => { const f = x.target.files?.[0]; if (f) { if (f.size > 65536) toast(L('Ese archivo no parece una llave.', 'That file does not look like a key.'), 'error'); else void f.text().then(t => setE(c => c && ({ ...c, privateKey: t }))); } }} /></Field>
-      <Field label={L('Frase de la llave', 'Key passphrase')}><Secret value={e.passphrase} onChange={v => setE({ ...e, passphrase: v })} placeholder={e.hasKey ? L('Sin cambios si queda vacía', 'Unchanged if left empty') : L('Opcional', 'Optional')} /></Field>
+      <Field label={L('Frase de la llave', 'Key passphrase')}><Secret value={e.passphrase} onChange={v => setE({ ...e, passphrase: v })} placeholder={e.hasKey ? L('Sin cambios si queda vacía', 'Unchanged if left empty') : L('Opcional', 'Optional')} /></Field></>}
+      {teams.length > 0 && !list.some(c => c.id === e.id) && <Field label={L('Guardar en', 'Keep in')} wide><select value={e.team ?? ''} onChange={x => setE({ ...e, team: x.target.value || undefined })}><option value="">{L('Solo para mí', 'Only for me')}</option>{teams.map(t => <option key={t.id} value={t.id}>{L('Lista', 'List')}: {t.name}</option>)}</select></Field>}
     </div></Dialog>;
   return <Dialog title={L('Credenciales', 'Credentials')} foot={<><i /><button type="button" className="primary" onClick={() => setE({ id: uid(), updatedAt: 0, name: '', username: '', domain: '' })}><Plus size={14} />{L('Credencial nueva', 'New credential')}</button></>}>
     <p className="lead">{L('Guarda un acceso una sola vez y úsalo en todas las conexiones o carpetas que quieras.', 'Save a sign in once and use it in as many connections or folders as you want.')}</p>
-    <ul className="list">{list.map(c => { const n = items.filter(i => i.credMode === 'saved' && i.credentialId === c.id).length; return <li key={c.id}><KeyRound size={16} /><div><b>{c.name}</b><small>{c.domain ? `${c.domain}\\` : ''}{c.username}{c.hasKey ? ` · ${L('llave SSH', 'SSH key')}` : ''} · {n} {L('en uso', 'in use')}</small></div><IconBtn label={L('Editar', 'Edit')} onClick={() => setE(c)}><Pencil size={14} /></IconBtn><IconBtn label={L('Eliminar', 'Delete')} onClick={act(remove('credentials', c.id, c.name, n ? L(`${n} conexiones la usan y volverán a pedir la contraseña.`, `${n} connections use it and will ask for the password again.`) : L('No la usa ninguna conexión.', 'No connection uses it.')))}><Trash2 size={14} /></IconBtn></li>; })}</ul>
+    <ul className="list">{list.map(c => { const n = items.filter(i => i.credMode === 'saved' && i.credentialId === c.id).length; return <li key={c.id}><KeyRound size={16} /><div><b>{c.name}</b><small>{c.domain ? `${c.domain}\\` : ''}{c.username}{c.hasKey ? ` · ${L('llave SSH', 'SSH key')}` : ''}{c.source ? ` · ${SOURCE[c.source] ?? L('comando', 'command')}` : ''}{c.team ? ` · ${all.find(t => t.id === c.team)?.name ?? ''}` : ''} · {n} {L('en uso', 'in use')}</small></div>{all.find(t => t.id === c.team)?.role !== 'viewer' && <><IconBtn label={L('Editar', 'Edit')} onClick={() => setE(c)}><Pencil size={14} /></IconBtn><IconBtn label={L('Eliminar', 'Delete')} onClick={act(remove('credentials', c.id, c.name, n ? L(`${n} conexiones la usan y volverán a pedir la contraseña.`, `${n} connections use it and will ask for the password again.`) : L('No la usa ninguna conexión.', 'No connection uses it.')))}><Trash2 size={14} /></IconBtn></>}</li>; })}</ul>
     {!list.length && <Empty>{L('Todavía no hay credenciales.', 'There are no credentials yet.')}</Empty>}
   </Dialog>;
 }

@@ -4,13 +4,14 @@ import { PROTOCOLS, uid } from '../shared/types.ts';
 import { call, explain, inBrowser, L, on, quick, setLang } from './bridge.ts';
 
 export type TabState = 'connecting' | 'open' | 'closed' | 'error';
-export interface Tab { id: string; item: Item; as: Protocol; state: TabState; detail?: string; nonce: number; activity: boolean; keep?: boolean }
+export interface Tab { id: string; item: Item; as: Protocol; state: TabState; detail?: string; nonce: number; activity: boolean; keep?: boolean; /** Being recorded now. */ rec?: boolean; /** One desktop on every monitor. */ wall?: boolean }
 export type Layout = 'one' | 'cols' | 'rows' | 'grid';
 export const SLOTS: Record<Layout, number> = { one: 1, cols: 2, rows: 2, grid: 4 };
 
 export type Modal =
   | { type: 'edit'; item: Item; isNew: boolean }
-  | { type: 'credentials' } | { type: 'snippets' } | { type: 'tunnels' } | { type: 'settings' } | { type: 'import' } | { type: 'palette' } | { type: 'browser' } | { type: 'update' }
+  | { type: 'credentials' } | { type: 'snippets' } | { type: 'tunnels' } | { type: 'settings' } | { type: 'import' } | { type: 'palette' } | { type: 'browser' } | { type: 'update' } | { type: 'teams' }
+  | { type: 'activity'; page?: 'log' | 'rec' } | { type: 'bulk'; ids: string[] } | { type: 'bulkEdit'; ids: string[] }
   | { type: 'confirm'; title: string; body: string; ok: string; danger?: boolean; done: (y: boolean) => void }
   | { type: 'input'; title: string; label: string; value: string; password?: boolean; done: (v: string | null) => void };
 
@@ -155,6 +156,7 @@ export function start(): void {
   on('handoff', () => { if (state.doc) void call('app:handoff').then(unpack); });
   on('doc', d => { if (state.doc) setDoc(d); else void boot(); });
   on('prompt', (id, req) => set({ prompts: [...state.prompts, { id, req }] }));
+  on('rec', (sid, rec) => patchTab(sid.split('#')[0]!, { rec }));
   on('tunnel', t => set({ tunnels: { ...state.tunnels, [t.id]: t } }));
   on('transfer', t => { const i = state.transfers.findIndex(x => x.id === t.id); set({ transfers: i < 0 ? [t, ...state.transfers].slice(0, 300) : state.transfers.map(x => x.id === t.id ? t : x) }); });
   on('locked', () => { set({ doc: null, tabs: [], slots: Array.from({ length: SLOTS[state.layout] }, () => null), focus: 0, modals: [], prompts: [], transfers: [], tunnels: {}, probe: {}, broadcast: false }); void call('vault:status').then(vault => set({ vault })); });

@@ -1,4 +1,4 @@
-import { createWriteStream, existsSync, mkdirSync, type WriteStream } from 'node:fs';
+import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ClientChannel } from 'ssh2';
@@ -6,13 +6,16 @@ import type { IPty } from 'node-pty';
 import { newItem, type HostStats, type Item } from '../shared/types.ts';
 import { emit, errText, type Ctx, type Peer } from './context.ts';
 import { resolveCreds } from './resolve.ts';
+import type { Recorder } from './recorder.ts';
+import { openSerial } from './serial.ts';
+import { winShell } from './shellrun.ts';
 import { askCreds, connectSsh, openSocket, Cancelled } from './ssh.ts';
 import { Telnet } from './telnet.ts';
 
 interface Term {
   peer: Peer; item: Item; cols: number; rows: number;
   write(d: string): void; resize(c: number, r: number): void; pause(): void; resume(): void; end(): void;
-  unacked: number; paused: boolean; log?: WriteStream; closed: boolean; timers: NodeJS.Timeout[];
+  unacked: number; paused: boolean; log?: WriteStream; closed: boolean; timers: NodeJS.Timeout[]; brk?(): void; rec?: ReturnType<Recorder['cast']>;
 }
 
 const HIGH = 2 << 20, LOW = 256 << 10;
@@ -37,7 +40,7 @@ export function parseStats(out: string, prev: { idle: number; total: number } | 
 
 export class Terminals {
   private map = new Map<string, Term>();
-  constructor(private ctx: Ctx) {}
+  constructor(private ctx: Ctx, private recorder: Recorder, private ended: (sid: string) => void, private mayRun: (peer: Peer, item: Item) => Promise<boolean>) {}
 
   async open(peer: Peer, sid: string, item: Item, cols: number, rows: number): Promise<void> {
     if (this.map.has(sid)) this.close(sid);
@@ -46,6 +49,7 @@ export class Terminals {
     emit(peer, 'term:state', sid, 'connecting');
     try {
       if (item.protocol === 'local') await this.local(sid, t);
+      else if (item.protocol === 'serial') await this.serial(sid, t);
       else if (item.protocol === 'telnet') await this.telnet(sid, t);
       else await this.ssh(sid, t);
     } catch (e) {
@@ -56,11 +60,12 @@ export class Terminals {
     if (t.closed) { t.end(); return; }
     if (item.options.autoLog) this.log(sid, true);
     emit(peer, 'term:state', sid, 'open');
+    if (item.options.autoRecord ?? this.ctx.settings().recordAll) this.record(sid, true);
   }
 
   private data(sid: string, t: Term, d: Buffer): void {
     if (t.closed || !d.length) return;
-    t.log?.write(d);
+    t.log?.write(d); t.rec?.data(d);
     t.unacked += d.length;
     if (!t.paused && t.unacked > HIGH) { t.paused = true; t.pause(); }
     emit(t.peer, 'term:data', sid, d);
@@ -70,8 +75,9 @@ export class Terminals {
     if (t.closed) return;
     t.closed = true;
     t.timers.forEach(clearInterval);
-    t.log?.end();
+    t.log?.end(); t.rec?.end();
     if (this.map.get(sid) === t) this.map.delete(sid);
+    this.ended(sid);
     emit(t.peer, 'term:state', sid, 'closed', detail);
   }
 
@@ -125,7 +131,7 @@ export class Terminals {
   private async telnet(sid: string, t: Term): Promise<void> {
     let creds = resolveCreds(this.ctx.doc(), t.item);
     const auto = !!t.item.options.autoLogin;
-    if (auto && creds.ask) { const c = await askCreds(this.ctx, t.peer, t.item, creds); if (!c) throw new Cancelled(); creds = c; }
+    if (auto && (creds.ask || creds.from)) { const c = await askCreds(this.ctx, t.peer, t.item, creds); if (!c) throw new Cancelled(); creds = c; }
     const sock = await openSocket(this.ctx, t.peer, t.item);
     const tn = new Telnet(sock, t.cols, t.rows);
     let step = auto ? 0 : 2, tail = '';
@@ -144,10 +150,16 @@ export class Terminals {
     t.pause = () => { sock.pause(); }; t.resume = () => { sock.resume(); }; t.end = () => { sock.destroy(); };
   }
 
+  private async serial(sid: string, t: Term): Promise<void> {
+    const s = await openSerial(t.item, { data: d => this.data(sid, t, d), closed: e => this.done(sid, t, e && errText(e)) });
+    Object.assign(t, s);
+  }
+
   private async local(sid: string, t: Term): Promise<void> {
     const pty = await import('node-pty');
     const win = process.platform === 'win32';
-    const shell = t.item.options.shell || (win ? defaultWinShell() : process.env.SHELL || '/bin/sh');
+    if (t.item.options.shell && !await this.mayRun(t.peer, t.item)) throw new Cancelled();
+    const shell = t.item.options.shell || (win ? winShell() : process.env.SHELL || '/bin/sh');
     const env = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' } as Record<string, string>;
     delete env.ELECTRON_RUN_AS_NODE;
     const p: IPty = pty.spawn(shell, win ? [] : ['-l'], { name: 'xterm-256color', cols: t.cols, rows: t.rows, cwd: os.homedir(), env });
@@ -162,6 +174,7 @@ export class Terminals {
   resize(sid: string, c: number, r: number): void {
     const t = this.map.get(sid);
     if (!t || t.closed || c < 2 || r < 1) return;
+    if (c !== t.cols || r !== t.rows) t.rec?.resize(c, r);
     t.cols = c; t.rows = r;
     try { t.resize(c, r); } catch { /* the channel closed in the meantime */ }
   }
@@ -170,6 +183,14 @@ export class Terminals {
     if (!t) return;
     t.unacked = Math.max(0, t.unacked - n);
     if (t.paused && t.unacked < LOW) { t.paused = false; t.resume(); }
+  }
+  brk(sid: string): void { this.map.get(sid)?.brk?.(); }
+  record(sid: string, on: boolean): string | null {
+    const t = this.map.get(sid);
+    if (!t) return null;
+    t.rec?.end(); t.rec = on ? this.recorder.cast(t.item, t.cols, t.rows) : undefined;
+    emit(t.peer, 'rec', sid, on);
+    return t.rec?.file ?? null;
   }
   log(sid: string, on: boolean): string | null {
     const t = this.map.get(sid);
@@ -187,17 +208,11 @@ export class Terminals {
   close(sid: string): void {
     const t = this.map.get(sid);
     if (!t) return;
-    t.closed = true; t.timers.forEach(clearInterval); t.log?.end(); this.map.delete(sid);
-    t.end();
+    t.closed = true; t.timers.forEach(clearInterval); t.log?.end(); t.rec?.end(); this.map.delete(sid);
+    t.end(); this.ended(sid);
   }
   closeFor(peer: Peer): void { for (const [k, t] of [...this.map]) if (t.peer === peer) this.close(k); }
   closeAll(): void { for (const k of [...this.map.keys()]) this.close(k); }
-}
-
-function defaultWinShell(): string {
-  const pf = process.env.ProgramFiles ?? 'C:\\Program Files';
-  const ps7 = path.join(pf, 'PowerShell', '7', 'pwsh.exe');
-  return existsSync(ps7) ? ps7 : 'powershell.exe';
 }
 
 export const localItem = (): Item => newItem({ protocol: 'local', name: 'Terminal', credMode: 'ask' });

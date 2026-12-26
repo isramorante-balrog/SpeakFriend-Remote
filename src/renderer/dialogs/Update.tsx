@@ -14,7 +14,7 @@ export function UpdateDialog() {
     foot={<><button type="button" onClick={act(() => call('app:external', u.url!))}>{L('Ver en GitHub', 'See on GitHub')}</button><i /><button className="primary" disabled={busy}>{busy ? L('Descargando', 'Downloading') : u.manual ? L('Descargar', 'Download') : L('Actualizar y reiniciar', 'Update and restart')}</button></>}>
     {u.notes && <div className="notes" tabIndex={0}>{plain(u.notes)}</div>}
     <p className="lead">{u.manual ? L('Esta copia no está instalada, así que descarga la nueva y reemplázala.', 'This copy is not installed, so download the new one and replace it.') : n ? L(`Se cerrarán las sesiones abiertas (${n}). Tus conexiones y ajustes se conservan.`, `Open sessions will close (${n}). Your connections and settings are kept.`) : L('Tus conexiones y ajustes se conservan.', 'Your connections and settings are kept.')}</p>
-    {busy && <div className="meter" role="progressbar" aria-valuenow={u.progress}><i style={{ width: `${u.progress ?? 0}%` }} /></div>}
+    {busy && <div className="gauge" role="progressbar" aria-valuenow={u.progress}><i style={{ width: `${u.progress ?? 0}%` }} /></div>}
     {u.error && <p className="paneerr" role="alert">{explain(new Error(u.error))}</p>}
   </Dialog>;
 }

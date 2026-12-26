@@ -27,6 +27,7 @@ export function tcpConnect(host: string, port: number, timeout = 15000): Promise
 
 /** Fills in whatever is missing by asking the person. Null when they cancel. */
 export async function askCreds(ctx: Ctx, peer: Peer, item: Item, c: Creds): Promise<Creds | null> {
+  if (c.from) return ctx.secret(peer, c);
   if (!c.ask) return c;
   const r = await ctx.prompt(peer, { type: 'credentials', host: `${item.host}:${item.port}`, username: c.username, needUser: item.protocol !== 'vnc' });
   if (!r) return null;

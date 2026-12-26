@@ -12,7 +12,7 @@ Todos los comandos son para **PowerShell 7 (`pwsh`)** y funcionan en Windows, ma
 | [6](#fase-6-publicar-una-versión) | Publicar una versión | **Sí** |
 | [7](#fase-7-retirar-una-versión) | Retirar una versión | **Sí, borra** |
 
-Para usar la aplicación bastan las fases 1 a 3. El uso desde el navegador está en [2B](#fase-2b-usarla-desde-el-navegador), Azure en [2D](#fase-2d-azure-virtual-desktop) y las carpetas compartidas, el portapapeles y *Mantener activa* en [2E](#fase-2e-carpetas-portapapeles-y-mantener-activa).
+Para usar la aplicación bastan las fases 1 a 3. El uso desde el navegador está en [2B](#fase-2b-usarla-desde-el-navegador), Azure en [2D](#fase-2d-azure-virtual-desktop) y las carpetas compartidas, el portapapeles y *Mantener activa* en [2E](#fase-2e-carpetas-portapapeles-y-mantener-activa). Lo nuevo de 1.5.0: [RD Gateway, micrófono, impresora y monitores](#fase-2f-rd-gateway-micrófono-impresora-y-monitores), [gestores de contraseñas](#fase-2g-gestores-de-contraseñas), [comandos y acciones en grupo](#fase-2h-comandos-y-acciones-en-grupo), [grabaciones](#fase-2i-grabaciones-y-actividad), [listas compartidas](#fase-2j-listas-compartidas) y [consola serie, S3 y carpetas de Windows](#fase-2k-consola-serie-s3-y-carpetas-de-windows).
 
 ## Fase 1. Descargar, verificar e instalar
 
@@ -30,7 +30,7 @@ Resultado esperado: `✓ Logged in to github.com account <tu usuario>`. Si no ap
 
 ```powershell
 $Repo   = 'isramorante-balrog/SpeakFriend-Remote'
-$Tag    = 'v1.4.0'
+$Tag    = 'v1.5.0'
 $Folder = Join-Path $HOME 'Downloads' "speakfriend-remote-$Tag"
 New-Item -ItemType Directory -Path $Folder -Force | Out-Null
 gh release download $Tag --repo $Repo --pattern '*win-x64.exe' --pattern 'SHA256SUMS.txt' --dir $Folder
@@ -149,7 +149,7 @@ $Repo = 'isramorante-balrog/SpeakFriend-Remote'
 (Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest").tag_name
 ```
 
-`-Uri` es la misma dirección que consulta la aplicación. Resultado esperado: `v1.4.0` o posterior.
+`-Uri` es la misma dirección que consulta la aplicación. Resultado esperado: `v1.5.0` o posterior.
 
 **2C.2 Instalar.** Pulsa *Actualizar* en la barra superior y lee las novedades.
 
@@ -225,6 +225,140 @@ Resultado esperado: la columna `IDLE TIME` de tu sesión no pasa de `1`.
 
 > **STOP & VERIFY:** confirma que las reglas de tu empresa permiten mantener sesiones abiertas antes de dejarlo fijo. La aplicación no cambia ninguna política del servidor.
 
+## Fase 2F. RD Gateway, micrófono, impresora y monitores
+
+**2F.1 Comprobar que llegas al gateway**
+
+```powershell
+$Gateway = 'gateway.empresa.com'
+Test-NetConnection -ComputerName $Gateway -Port 443   # solo Windows
+```
+
+| Parámetro | Significado |
+|---|---|
+| `-ComputerName` | Dirección del RD Gateway, no la del escritorio |
+| `-Port` | 443, salvo que tu empresa use otro. En ese caso escribe `gateway.empresa.com:8443` en la aplicación |
+
+Resultado esperado: `TcpTestSucceeded : True`.
+
+> **STOP & VERIFY:** confirma `True` y que tu cuenta tiene permiso en el gateway antes de configurar la conexión.
+
+**2F.2 Configurarlo.** En la conexión RDP: *Opciones*, *RD Gateway*. En *Servidor* va el nombre del escritorio tal como lo ve la red de la empresa. Éxito: el escritorio abre. El error dice si falló la cuenta, el permiso para entrar o el permiso para llegar a ese equipo.
+
+**2F.3 Micrófono e impresora.** Actívalos en *Opciones* y vuelve a conectar. Dentro del equipo remoto con Windows:
+
+```powershell
+Get-Printer | Where-Object Name -like '*SpeakFriend*' | Select-Object Name, DriverName, PortName
+```
+
+`-like` busca por parte del nombre. Resultado esperado: una impresora redirigida. Al imprimir en ella, el documento se abre en tu equipo.
+
+**2F.4 Todos los monitores.** Con la sesión abierta, pulsa *Usar todos los monitores* en la barra. Se vuelve a conectar con un escritorio que cubre todas tus pantallas.
+
+## Fase 2G. Gestores de contraseñas
+
+**2G.1 Comprobar la herramienta**
+
+```powershell
+op --version              # 1Password
+bw status                 # Bitwarden
+keepassxc-cli --version   # KeePass y KeePassXC
+```
+
+Resultado esperado: un número de versión, y en Bitwarden un JSON con `"status":"locked"` o `"unlocked"`. Si dice `unauthenticated`, ejecuta `bw login`.
+
+> **STOP & VERIFY:** confirma que tu herramienta responde antes de crear la credencial. En 1Password activa además *Integrate with 1Password CLI* en los ajustes de su aplicación.
+
+**2G.2 Crear la credencial.** *Credenciales*, *Credencial nueva*, elige *Dónde está la contraseña*, escribe la entrada y pulsa *Probar*. Éxito: `Funciona. Usuario: ...`. La contraseña no se muestra ni se guarda.
+
+## Fase 2H. Comandos y acciones en grupo
+
+**2H.1 Probar el comando fuera de la aplicación**
+
+```powershell
+$env:SF_NAME = 'Prueba'; $env:SF_HOST = '192.168.1.10'
+pwsh -NoProfile -NonInteractive -Command 'rasdial "VPN Empresa"; exit $LASTEXITCODE'
+$LASTEXITCODE
+```
+
+| Parámetro | Significado |
+|---|---|
+| `-NoProfile` | No carga tu perfil, igual que la aplicación |
+| `-NonInteractive` | Falla en lugar de quedarse esperando una respuesta |
+| `-Command` | El texto que vas a poner en la conexión |
+
+Resultado esperado: `0`. Con otro número la sesión no se abre, salvo que marques *Conectar aunque ese comando falle*.
+
+> **STOP & VERIFY:** confirma el `0` antes de copiar el comando a *Automatización*, *Comando antes de conectar*.
+
+Variables disponibles: `SF_NAME`, `SF_HOST`, `SF_PORT`, `SF_PROTOCOL`, `SF_USER` y, al terminar, `SF_SECONDS`. En Linux y macOS el comando lo ejecuta `sh`.
+
+**2H.2 Un comando en varios servidores.** Selecciona conexiones SSH con `Ctrl` o `Shift`, clic derecho, *Ejecutar un comando*.
+
+> **STOP & VERIFY:** ejecuta primero un comando que solo lea, como `hostname`, y confirma que la lista de servidores es la correcta antes de ejecutar uno que cambie algo. No se puede deshacer.
+
+## Fase 2I. Grabaciones y actividad
+
+El botón con un círculo graba la sesión. En *Actividad y grabaciones* se reproducen y se exporta el registro.
+
+```powershell
+$Records = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'SpeakFriend Remote' 'recordings'
+Get-ChildItem $Records | Sort-Object LastWriteTime -Descending | Select-Object -First 5 Name, Length
+```
+
+| Parámetro | Significado |
+|---|---|
+| `-Descending` | Las más nuevas primero |
+| `-First` | Cuántas se muestran |
+
+Resultado esperado: archivos `.cast` (terminales) y `.webm` (escritorios). No van cifrados.
+
+> **STOP & VERIFY:** confirma que nadie más puede abrir esa carpeta, y que tienes permiso para grabar, antes de activar *Grabar todas las sesiones*.
+
+## Fase 2J. Listas compartidas
+
+**2J.1 Comprobar la carpeta común**
+
+```powershell
+$Folder = Join-Path $HOME 'OneDrive' 'Equipo'
+$Probe  = Join-Path $Folder 'prueba.txt'
+Set-Content -Path $Probe -Value 'ok'
+Get-Content -Path $Probe
+```
+
+Resultado esperado: `ok`, y que las demás personas vean `prueba.txt`. Bórralo después con `Remove-Item -Path $Probe`.
+
+> **STOP & VERIFY:** confirma que cada persona ve el archivo de prueba antes de crear la lista.
+
+**2J.2 Crear e invitar.** *Listas compartidas*, *Lista nueva*, guarda el archivo `.sfteam` en esa carpeta. Escribe el nombre de la persona, elige *Puede editar* o *Solo usar* y envíale el código por otro medio.
+
+**2J.3 Unirse.** La otra persona elige *Unirse a una*, el mismo archivo y su código. Éxito: la lista aparece en su árbol y los cambios llegan solos.
+
+**2J.4 Quitar a alguien.** En la lista, *Quitar* junto a su nombre.
+
+> **STOP & VERIFY:** anota qué contraseñas tenía esa lista y cámbialas en los servidores. Quitar a la persona corta los cambios nuevos, pero no borra lo que ya conocía.
+
+Cuando una lista usa tu contraseña personal o tu gestor, la aplicación muestra el servidor y pregunta. Acepta solo si lo reconoces.
+
+## Fase 2K. Consola serie, S3 y carpetas de Windows
+
+```powershell
+[System.IO.Ports.SerialPort]::GetPortNames()                     # puertos serie, en Windows
+Test-NetConnection -ComputerName nas.local -Port 445             # carpeta de Windows
+(Invoke-WebRequest -Uri 'https://s3.amazonaws.com' -SkipHttpErrorCheck).StatusCode
+```
+
+| Parámetro | Significado |
+|---|---|
+| `-Port` | 445 es el de las carpetas de Windows (SMB) |
+| `-SkipHttpErrorCheck` | Muestra el código aunque el servicio responda con un rechazo |
+
+Resultado esperado: tu puerto (por ejemplo `COM3`), `TcpTestSucceeded : True` y cualquier código HTTP, que demuestra que hay respuesta.
+
+> **STOP & VERIFY:** confirma la velocidad en el manual del equipo antes de abrir la consola serie; las más comunes son 9600 y 115200. Con otra velocidad verás símbolos sin sentido.
+
+En la caja de conexión rápida también sirven `COM3 115200`, `/dev/ttyUSB0 9600` y `\\nas\fotos`.
+
 ## Fase 3. Respaldar y restaurar
 
 **3.1 Respaldar.** Abre *Importar y exportar*, escribe una contraseña para el respaldo y pulsa *Guardar respaldo*. Comprueba el archivo:
@@ -271,7 +405,7 @@ npm run check
 $LASTEXITCODE
 ```
 
-Resultado esperado: `Test Files 6 passed`, `Tests 37 passed` y `0`.
+Resultado esperado: `Test Files 8 passed`, `Tests 53 passed` y `0`.
 
 **5.2 Aplicación real contra un servidor de prueba**
 
@@ -283,7 +417,7 @@ npm run test:browser # necesita Google Chrome instalado
 $LASTEXITCODE
 ```
 
-Resultado esperado: doce líneas `ok` en la primera prueba y nueve en la segunda, ninguna con `FAIL`, y `0`.
+Resultado esperado: dieciséis líneas `ok` en la primera prueba y diez en la segunda, ninguna con `FAIL`, y `0`.
 
 ```text
 ok   ask for the host key, sign in and type (393 ms)
@@ -303,7 +437,7 @@ npm run test:packaged -- $Exe.FullName
 
 `npm run dist` usa `--publish never`, así que nunca sube nada. El argumento de `test:packaged` es el ejecutable: en Linux `release/linux-unpacked/rdp-manager-pro`; en macOS con Apple Silicon `release/mac-arm64/SpeakFriend Remote.app/Contents/MacOS/SpeakFriend Remote`.
 
-Resultado esperado: tres líneas `ok` y `version 1.4.0`.
+Resultado esperado: tres líneas `ok` y `version 1.5.0`.
 
 **5.3B Probar la actualización automática**
 
@@ -338,10 +472,10 @@ Resultado esperado: `windows`, `linux` y `macos` en verde, y los dos `publish` o
 
 **6.1 Notas y número de versión**
 
-Agrega a `CHANGELOG.md` una sección `## 1.4.1`; de ahí salen las notas de la versión. Sin ella, la publicación se detiene. Compruébalo con `node scripts/release-notes.mjs 1.4.1`, que debe mostrar ese texto.
+Agrega a `CHANGELOG.md` una sección `## 1.5.1`; de ahí salen las notas de la versión. Sin ella, la publicación se detiene. Compruébalo con `node scripts/release-notes.mjs 1.5.1`, que debe mostrar ese texto.
 
 ```powershell
-$Version = '1.4.1'
+$Version = '1.5.1'
 npm version $Version --no-git-tag-version
 git add package.json package-lock.json CHANGELOG.md
 git commit -m "Version $Version"
@@ -379,16 +513,16 @@ Resultado esperado, con siete instaladores y la lista de huellas:
 
 ```json
 {
-  "tag": "v1.4.1",
+  "tag": "v1.5.1",
   "draft": false,
   "files": [
-    "SpeakFriend-Remote-1.4.1-linux-amd64.deb",
-    "SpeakFriend-Remote-1.4.1-linux-x86_64.AppImage",
-    "SpeakFriend-Remote-1.4.1-mac-arm64.dmg",
-    "SpeakFriend-Remote-1.4.1-mac-x64.dmg",
-    "SpeakFriend-Remote-1.4.1-win-arm64.exe",
-    "SpeakFriend-Remote-1.4.1-win-x64.exe",
-    "SpeakFriend-Remote-1.4.1-win-x64.zip",
+    "SpeakFriend-Remote-1.5.1-linux-amd64.deb",
+    "SpeakFriend-Remote-1.5.1-linux-x86_64.AppImage",
+    "SpeakFriend-Remote-1.5.1-mac-arm64.dmg",
+    "SpeakFriend-Remote-1.5.1-mac-x64.dmg",
+    "SpeakFriend-Remote-1.5.1-win-arm64.exe",
+    "SpeakFriend-Remote-1.5.1-win-x64.exe",
+    "SpeakFriend-Remote-1.5.1-win-x64.zip",
     "SHA256SUMS.txt"
   ]
 }
@@ -424,6 +558,12 @@ gh release delete "v$Version" --repo $Repo --cleanup-tag
 | `src/main/tunnels.ts` | Túneles | `npm run test:e2e`, paso *local tunnel* |
 | `src/main/gateway.ts`, `rdcleanpath.ts` | Puente de RDP y VNC | `npm run test:e2e`, paso *RDP engine*; la sesión completa se prueba con un servidor RDP |
 | `src/main/drives.ts`, `pickup.ts` | Carpetas compartidas y archivos copiados | `npx vitest run test/unit/drives.test.ts` |
+| `src/main/rdgateway.ts`, `ntlm.ts` | RD Gateway e inicio de sesión NTLM | `npx vitest run test/unit/protocols.test.ts`; la sesión completa necesita un RD Gateway |
+| `src/main/smb.ts`, `s3.ts`, `serial.ts` | Carpetas de Windows, S3 y consola serie | `npx vitest run test/unit/protocols.test.ts`; fase 2K con un servidor real |
+| `src/main/secrets.ts`, `shellrun.ts`, `sessions.ts` | Gestores de contraseñas, comandos y permiso para ejecutarlos | `npm run test:e2e`, pasos *a command before connecting* y *a command that came with the vault* |
+| `src/main/teams.ts` | Listas compartidas, firmas y permisos | `npx vitest run test/unit/teams.test.ts` |
+| `src/main/bulk.ts`, `recorder.ts` | Comando en grupo y grabaciones | `npm run test:e2e`, pasos *one command on several servers* y *a recording that plays back* |
+| `src/main/print.ts`, `src/renderer/views/mic.ts`, `monitors.ts` | Impresora, micrófono y monitores | Fase 2F con un Windows remoto |
 | `src/renderer/views/keep.tsx` | Mantener activa | `npm run test:e2e`, paso *Azure*; `query user` en un Windows remoto |
 | `engine/` | Motor de RDP compilado | `bash engine/build.sh` lo vuelve a crear; después, `npm run test:e2e` |
 | `src/main/web.ts`, `src/browser` | Acceso desde el navegador | `npm run test:browser` |

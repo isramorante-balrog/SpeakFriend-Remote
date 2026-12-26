@@ -1,9 +1,9 @@
 import type { Credential, Doc, Item } from '../shared/types.ts';
 
-export interface Creds { username: string; domain: string; password: string; privateKey?: string; passphrase?: string; ask: boolean; /** Where to read the password when it is time to connect. */ from?: Credential }
+export interface Creds { username: string; domain: string; password: string; privateKey?: string; passphrase?: string; ask: boolean; /** Where to read the password when it is time to connect. */ from?: Credential; /** The saved credential this came from. */ origin?: Credential; /** Written by the person just now. */ typed?: boolean }
 
 const saved = (c: Credential | undefined): Creds => c
-  ? { username: c.username, domain: c.domain, password: c.password ?? '', privateKey: c.privateKey || undefined, passphrase: c.passphrase || undefined, ask: false, ...(c.source ? { from: c } : {}) }
+  ? { username: c.username, domain: c.domain, password: c.password ?? '', privateKey: c.privateKey || undefined, passphrase: c.passphrase || undefined, ask: false, origin: c, ...(c.source ? { from: c } : {}) }
   : { username: '', domain: '', password: '', ask: true };
 
 /** Applies credential inheritance: walks up the folders until one defines how to sign in. */

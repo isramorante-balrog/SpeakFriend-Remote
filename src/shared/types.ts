@@ -235,6 +235,7 @@ export type PromptReq =
   | { type: 'credentials'; host: string; username: string; needUser: boolean }
   | { type: 'notice'; host: string; text: string }
   | { type: 'run'; name: string; command: string; why: 'before' | 'after' | 'secret' | 'local'; shared: boolean }
+  | { type: 'use'; name: string; host: string; credential: string; entry: string; shared: boolean }
   | { type: 'interactive'; host: string; title: string; prompts: { prompt: string; echo: boolean }[] };
 export type PromptRes = null | { ok?: true; trust?: 'once' | 'always'; username?: string; password?: string; answers?: string[] };
 

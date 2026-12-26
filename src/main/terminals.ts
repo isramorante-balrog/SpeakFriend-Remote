@@ -131,7 +131,7 @@ export class Terminals {
   private async telnet(sid: string, t: Term): Promise<void> {
     let creds = resolveCreds(this.ctx.doc(), t.item);
     const auto = !!t.item.options.autoLogin;
-    if (auto && (creds.ask || creds.from)) { const c = await askCreds(this.ctx, t.peer, t.item, creds); if (!c) throw new Cancelled(); creds = c; }
+    if (auto) { const c = await askCreds(this.ctx, t.peer, t.item, creds); if (!c) throw new Cancelled(); creds = c; }
     const sock = await openSocket(this.ctx, t.peer, t.item);
     const tn = new Telnet(sock, t.cols, t.rows);
     let step = auto ? 0 : 2, tail = '';

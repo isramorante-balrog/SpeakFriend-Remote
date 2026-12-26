@@ -1,5 +1,33 @@
 # Cambios / Changelog
 
+## 1.5.0
+
+**Español**
+- **RD Gateway.** Llega a escritorios que están detrás de la puerta de enlace de tu empresa, sin VPN. Entra con la misma cuenta del escritorio o con otra. Los archivos `.rdp` importados conservan su gateway.
+- **Micrófono e impresora en RDP.** El micrófono se comparte solo mientras un programa remoto lo usa. Lo que imprimes allá se abre aquí como PDF, listo para imprimir o guardar. Los dos se activan en *Opciones* de cada conexión.
+- **Todos tus monitores en RDP.** Cada pantalla muestra su parte del escritorio remoto.
+- **Gestores de contraseñas.** 1Password, Bitwarden, KeePass o KeePassXC, pass, o cualquier comando tuyo. La contraseña se lee al conectar y nunca se guarda en la aplicación.
+- **Comandos antes y después.** Por ejemplo, levantar una VPN al conectar y cerrarla al salir. Un comando que llega en un respaldo, una importación o una lista compartida no se ejecuta hasta que tú lo lees y lo aceptas.
+- **Acciones en grupo.** Selecciona varias conexiones con `Ctrl` o `Shift` para ejecutar un comando en todas por SSH y ver cada respuesta, o para cambiar sus datos de una vez.
+- **Grabación y actividad.** Graba terminales y escritorios y reprodúcelos aquí mismo. *Actividad* muestra quién se conectó, a dónde y cuánto duró, y se exporta a CSV.
+- **Listas compartidas.** Un equipo usa las mismas conexiones desde una carpeta compartida, sin servidor ni cuentas. Cada persona puede editar o solo usar, y lo que cambia uno llega solo a los demás.
+- **Consola serie, S3 y carpetas de Windows (SMB).** Para routers y switches por cable, para Amazon S3 y compatibles, y para carpetas compartidas con los mismos dos paneles de siempre.
+- **Corregido:** 1.4.0 no podía conectarse por RDP a servidores con xrdp 0.9, el que traen Ubuntu 24.04 y Debian 12.
+- **Corregido:** los medidores de CPU, RAM y disco de SSH se veían mal.
+
+**English**
+- **RD Gateway.** Reach desktops behind the gateway of your company, with no VPN. Sign in with the account of the desktop or with another one. Imported `.rdp` files keep their gateway.
+- **Microphone and printer in RDP.** The microphone is shared only while a remote program uses it. What you print there opens here as a PDF, ready to print or save. Both are turned on in *Options* of each connection.
+- **All your monitors in RDP.** Each screen shows its part of the remote desktop.
+- **Password managers.** 1Password, Bitwarden, KeePass or KeePassXC, pass, or any command of yours. The password is read when you connect and never saved in the app.
+- **Commands before and after.** For example, bring up a VPN when you connect and close it when you leave. A command that arrives in a backup, an import or a shared list does not run until you read it and accept it.
+- **Bulk actions.** Select several connections with `Ctrl` or `Shift` to run one command on all of them over SSH and see each answer, or to change their details at once.
+- **Recording and activity.** Record terminals and desktops and play them right here. *Activity* shows who connected, where and for how long, and exports to CSV.
+- **Shared lists.** A team uses the same connections from a shared folder, with no server or accounts. Each person can edit or only use, and what one changes reaches the others by itself.
+- **Serial console, S3 and Windows shares (SMB).** For routers and switches over a cable, for Amazon S3 and compatible storage, and for shared folders with the same two panes as always.
+- **Fixed:** 1.4.0 could not connect over RDP to servers with xrdp 0.9, the one in Ubuntu 24.04 and Debian 12.
+- **Fixed:** the CPU, RAM and disk meters of SSH were drawn wrong.
+
 ## 1.4.0
 
 **Español**

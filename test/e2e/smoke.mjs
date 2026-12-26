@@ -129,7 +129,7 @@ await step('a shared list travels to another person, who cannot change it', asyn
     await createVault(other.page);
     for (const x of [app, other.app]) await x.evaluate(({ dialog }, p) => { dialog.showSaveDialog = async () => ({ filePath: p }); dialog.showOpenDialog = async () => ({ filePaths: [p] }); }, file);
     const { id } = await call(page, 'team:create', 'Infra', 'Ana');
-    await call(page, 'doc:saveItems', [{ ...(await call(page, 'doc:get')).items.find(i => i.id === 'dos'), id: 'comun', name: 'Compartida', parentId: `team:${id}`, options: { before: 'exit 0 # other' } }]);
+    await call(page, 'doc:saveItems', [{ ...(await call(page, 'doc:get')).items.find(i => i.id === 'dos'), id: 'comun', name: 'Compartida', password: 'Secreta-1', parentId: `team:${id}`, options: { before: 'exit 0 # other' } }]);
     const code = await call(page, 'team:invite', id, 'Vera', 'viewer');
     await call(other.page, 'team:join', file, code);
     await other.page.locator('.node', { hasText: 'Compartida' }).waitFor();
@@ -137,7 +137,16 @@ await step('a shared list travels to another person, who cannot change it', asyn
     if (!await call(other.page, 'doc:saveItems', [{ ...i, host: 'x' }]).then(() => false, e => /TEAM_/.test(e.message))) throw new Error('a viewer changed the list');
     await other.page.locator('.node', { hasText: 'Compartida' }).dblclick();
     await other.page.locator('.dialog pre', { hasText: 'exit 0 # other' }).waitFor();
-    await other.page.locator('.dialog button', { hasText: /Do not run|No ejecutar/ }).click();
+    await other.page.locator('.dialog button', { hasText: /Run and remember|Ejecutar y recordar/ }).click();
+    // Whoever edits the list chooses the address, so a personal password waits for a yes.
+    await other.page.locator('.dialog button', { hasText: /Trust and connect|Confiar y conectar/ }).click();
+    await other.page.waitForSelector('.tab .dot.open');
+    await call(other.page, 'doc:saveCredential', { id: 'mia', name: 'Personal', username: 'demo', domain: '', password: 'Secreta-1', updatedAt: 0 });
+    await call(other.page, 'team:mine', 'comun', 'mia');
+    const open = call(other.page, 'fs:open', 'propia', 'comun').then(() => 'opened', e => e.message);
+    await other.page.locator('.dialog pre', { hasText: `127.0.0.1:${port}` }).waitFor();
+    await other.page.locator('.dialog button', { hasText: /Do not use|No usar/ }).click();
+    if (!/CANCELLED/.test(await open)) throw new Error(`the password was used: ${await open}`);
     await call(page, 'team:remove', id, (await call(page, 'team:members', id)).find(m => m.name === 'Vera').id);
     await other.page.locator('.node', { hasText: 'Compartida' }).waitFor({ state: 'detached' });
   } finally { await other.app.close(); }

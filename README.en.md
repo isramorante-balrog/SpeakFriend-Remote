@@ -4,15 +4,19 @@ All your remote connections in one window. Free, open source, no session limits.
 
 ![Four sessions at once: SSH, RDP, SFTP and VNC](docs/img/sesiones.png)
 
-- **Protocols:** RDP, Azure Virtual Desktop and Windows 365, VNC, SSH, Telnet, SFTP, FTP, FTPS, local terminal and web consoles
+- **Protocols:** RDP, Azure Virtual Desktop and Windows 365, VNC, SSH, Telnet, serial console, SFTP, FTP, FTPS, S3, Windows shares (SMB), local terminal and web consoles
 - **Sessions:** unlimited tabs, split view of 1, 2 or 4, extra windows
 - **Browser:** the same interface in your browser at a fixed local address, with a button to move either way
-- **RDP:** NLA, resolution that follows the window, copy and paste of text, images, files and folders both ways, shared folders as drives, sound, one click to open in the native client
+- **RDP:** NLA, resolution that follows the window, copy and paste of text, images, files and folders both ways, shared folders as drives, sound, microphone, printer, several monitors, RD Gateway, one click to open in the native client
 - **Keep alive:** a button on the tab stops the session from locking or closing when idle
 - **SSH:** password, key or agent, chained jump hosts, live CPU, RAM and disk, session logs, type into several terminals at once
 - **Tunnels:** local, remote and SOCKS5, unlimited, with automatic start
 - **Files:** two panes, whole folders, queue, built-in editor, permissions
 - **Organization:** folders with inherited credentials, tags, favorites, history, `Ctrl+Shift+K` search, snippets with `{{variables}}`
+- **Passwords:** kept in the vault, or read when you connect from 1Password, Bitwarden, KeePassXC, pass or a command of yours
+- **Automation:** commands before connecting and when the session ends, one command on many servers at once, bulk changes
+- **Records:** recording of terminals and desktops with a player, and activity with durations that exports to CSV
+- **Teams:** encrypted shared lists in a common folder, with permission to edit or only use
 - **Imports:** mRemoteNG, RDCMan, `.rdp`, PuTTY, MobaXterm, OpenSSH config and CSV
 - **Vault:** AES-256-GCM with a master password or the system keychain, auto-lock, encrypted backups
 
@@ -30,6 +34,12 @@ While access is on, closing the window leaves the app in the system tray. It onl
 
 Press **+** and choose **Azure**. Sign in on the Microsoft page; the password and two-step verification never go through the app. With several accounts, create one connection for each. To always open the same desktop, enter it, copy the address from the bar and paste it in *Direct link to a desktop*.
 
+## Shared lists
+
+Open **Shared lists**, create one and save the file in a folder everyone can open and write to: OneDrive, Dropbox, Google Drive or a network folder. Invite each person and send them their code through a different channel than the folder. They choose *Join one*, the file and their code.
+
+Whoever can only use the list does not see the passwords in the app, but their computer needs them to connect, so a skilled person could get them out. When you remove someone, also change the passwords they had. More in [SECURITY.md](SECURITY.md).
+
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Install
@@ -39,10 +49,13 @@ Get the file for your system from [Releases](https://github.com/isramorante-balr
 ## Known limits
 
 - Azure Virtual Desktop uses the Microsoft web client, so the clipboard there is text only and files are uploaded and downloaded. It still needs a test with a real company account; if something fails, open an issue.
-- Embedded RDP has no printer or microphone sharing and no RD Gateway. Use *Open in the native client* for those.
 - FTP and FTPS cannot go through an SSH jump host.
-- RDP was tested with xrdp and FreeRDP (NLA), not yet against Windows Server.
-- There are no per-user permissions or central audit for teams.
+- RDP was tested with xrdp and FreeRDP, and RD Gateway with [rdpgw](https://github.com/bolkedebruin/rdpgw). A test against Windows Server and its RD Gateway is still missing. The printer needs one too, because those test servers do not print.
+- RD Gateway does not support smart cards or two-step verification that opens a web page.
+- 1Password and Bitwarden are read with their `op` and `bw` tools, installed separately. They still need a test with real accounts.
+- Desktop recordings have no sound. Azure tabs and web consoles cannot be recorded yet.
+- Activity is kept in the vault of each person; there is no central audit for teams.
+- Using every monitor works in the app, not in the browser.
 
 From 1.2.0 the app updates itself when you approve it: *Update* appears in the top bar. The `.zip` copy only tells you, and Ubuntu and Debian ask for the administrator password. On macOS the system may ask again for permission to use the keychain after an update.
 

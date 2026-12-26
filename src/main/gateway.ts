@@ -108,7 +108,9 @@ export class Gateway {
   /** Straight to the computer, across SSH jump hosts, or through its RD Gateway. */
   private async reach(t: Ticket): Promise<Duplex> {
     if (!t.item.options.gatewayHost) return openSocket(this.ctx, t.peer, t.item);
-    const ask = gatewayCreds(this.ctx.doc(), t.item, t.creds), c = ask === t.creds ? ask : await askCreds(this.ctx, t.peer, { ...t.item, host: t.item.options.gatewayHost, port: 443 }, ask);
+    const gw = { ...t.item, host: t.item.options.gatewayHost, port: 443 }, ask = gatewayCreds(this.ctx.doc(), t.item, t.creds);
+    // The password of the desktop also goes to the gateway, which is another server.
+    const c = ask !== t.creds ? await askCreds(this.ctx, t.peer, gw, ask) : await this.ctx.mayUse(t.peer, gw, ask) ? ask : null;
     if (!c) throw new Cancelled();
     return throughGateway(this.ctx, t.peer, t.item, c);
   }

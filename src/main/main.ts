@@ -16,7 +16,7 @@ import { detect, fromSshConfig, toCsv, toRdpFile } from './importers.ts';
 import { Pickup } from './pickup.ts';
 import { Printer } from './print.ts';
 import { Recorder } from './recorder.ts';
-import { redact, resolveCreds } from './resolve.ts';
+import { redact, resolveCreds, type Creds } from './resolve.ts';
 import { Secrets } from './secrets.ts';
 import { serialPorts } from './serial.ts';
 import { Sessions } from './sessions.ts';
@@ -74,6 +74,7 @@ const ctx: Ctx = {
     return existsSync(old) ? old : path.join(app.getPath('documents'), 'SpeakFriend Remote', 'logs');
   },
   secret: (p, c) => secrets.fill(p, c),
+  mayUse,
 };
 
 const trusted = new Trusted(path.join(app.getPath('userData'), 'trusted-commands.json'));
@@ -82,6 +83,20 @@ async function mayRun(p: Peer, name: string, command: string, why: 'before' | 'a
   if (trusted.has(command)) return true;
   if (!(await ctx.prompt(p, { type: 'run', name, command, why, shared }))?.ok) return false;
   trusted.add(command);
+  return true;
+}
+const entryKey = (c: Credential): string => JSON.stringify(['entry', c.source, c.store ?? '', (c.ref ?? '').trim()]);
+/**
+ * Whoever edits a shared list chooses the address, and could point it at a server of their own to collect passwords.
+ * So a personal password, or one read from the manager of this person, goes to each server only after a yes.
+ */
+async function mayUse(p: Peer, item: Item, c: Creds): Promise<boolean> {
+  const o = c.origin, reads = !!o?.source, host = `${item.host}:${item.port}`;
+  if (item.team ? !(reads || (o ? !o.team : c.typed)) : !reads || o?.source === 'command') return true;
+  const key = item.team ? JSON.stringify(['use', o?.id ?? `typed/${item.id}`, o && reads ? entryKey(o) : '', host]) : entryKey(o!);
+  if (trusted.has(key)) return true;
+  if (!(await ctx.prompt(p, { type: 'use', name: item.name, host, credential: o?.name ?? '', entry: reads ? o!.ref ?? '' : '', shared: !!item.team }))?.ok) return false;
+  trusted.add(key);
   return true;
 }
 /** What the person writes here is accepted by writing it, unless the same text already arrived from elsewhere. */
@@ -323,6 +338,7 @@ function wire(): void {
       if (team) { if (!teams.canWrite(team)) throw new Error('TEAM_READONLY'); next.by = teams.get(team).memberName; touched.add(team); }
       if (next.source) { next.password = undefined; next.privateKey = undefined; next.passphrase = undefined; }
       if (next.source === 'command') accept(next.ref, old?.source === 'command' ? old.ref : undefined, next.id);
+      if (!team && next.source && next.source !== 'command' && (!old || entryKey(old) !== entryKey(next))) trusted.add(entryKey(next));
       if (at < 0) d.credentials.push(next); else d.credentials[at] = next;
     });
   });

@@ -27,6 +27,7 @@ export function tcpConnect(host: string, port: number, timeout = 15000): Promise
 
 /** Fills in whatever is missing by asking the person. Null when they cancel. */
 export async function askCreds(ctx: Ctx, peer: Peer, item: Item, c: Creds): Promise<Creds | null> {
+  if (!await ctx.mayUse(peer, item, c)) return null;
   if (c.from) return ctx.secret(peer, c);
   if (!c.ask) return c;
   const r = await ctx.prompt(peer, { type: 'credentials', host: `${item.host}:${item.port}`, username: c.username, needUser: item.protocol !== 'vnc' });
@@ -34,7 +35,7 @@ export async function askCreds(ctx: Ctx, peer: Peer, item: Item, c: Creds): Prom
   let username = r.username ?? c.username, domain = c.domain;
   const bs = username.indexOf('\\');
   if (bs > 0) { domain = username.slice(0, bs); username = username.slice(bs + 1); }
-  return { ...c, username, domain, password: r.password ?? '', ask: false };
+  return { ...c, username, domain, password: r.password ?? '', ask: false, typed: true };
 }
 
 const agentPath = (): string | undefined => process.platform === 'win32' ? (process.env.SSH_AUTH_SOCK || '\\\\.\\pipe\\openssh-ssh-agent') : process.env.SSH_AUTH_SOCK;

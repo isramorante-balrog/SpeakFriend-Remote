@@ -8,15 +8,19 @@
 
 | | |
 |---|---|
-| **Protocolos** | RDP, Azure Virtual Desktop y Windows 365, VNC, SSH, Telnet, SFTP, FTP, FTPS, terminal local y consolas web |
+| **Protocolos** | RDP, Azure Virtual Desktop y Windows 365, VNC, SSH, Telnet, consola serie, SFTP, FTP, FTPS, S3, carpetas de Windows (SMB), terminal local y consolas web |
 | **Sesiones** | Pestañas sin límite, vista de 1, 2 o 4 sesiones y ventanas adicionales |
 | **Navegador** | La misma interfaz en tu navegador, en una dirección local fija, con un botón para pasar de un lado al otro |
-| **RDP** | NLA, resolución que se ajusta a la ventana, copiar y pegar texto, imágenes, archivos y carpetas en ambos sentidos, carpetas compartidas como unidades, sonido, capturas, botón para abrir la conexión en el cliente nativo |
+| **RDP** | NLA, resolución que se ajusta a la ventana, copiar y pegar texto, imágenes, archivos y carpetas en ambos sentidos, carpetas compartidas como unidades, sonido, micrófono, impresora, varios monitores, RD Gateway, capturas, botón para abrir la conexión en el cliente nativo |
 | **Mantener activa** | Un botón en la pestaña evita que la sesión se bloquee o se cierre por inactividad |
 | **SSH** | Contraseña, llave o agente, saltos encadenados, CPU, RAM y disco del servidor en vivo, registro de sesión, escribir en varias terminales a la vez |
 | **Túneles** | Locales, remotos y SOCKS5, sin límite y con inicio automático |
 | **Archivos** | Dos paneles, arrastrar y soltar, carpetas completas, cola con cancelación, editor de texto y permisos |
 | **Organización** | Carpetas que heredan acceso, etiquetas, favoritos, historial, búsqueda con `Ctrl+Shift+K`, comandos guardados con `{{variables}}` |
+| **Contraseñas** | Guardadas en la bóveda, o leídas al conectar desde 1Password, Bitwarden, KeePassXC, pass o un comando tuyo |
+| **Automatizar** | Comandos antes de conectar y al terminar, un comando en muchos servidores a la vez, cambios en grupo |
+| **Registro** | Grabación de terminales y escritorios con reproductor, y actividad con duración que se exporta a CSV |
+| **Equipos** | Listas compartidas cifradas en una carpeta común, con permisos de editar o solo usar |
 | **Red** | Comprobar qué servidores responden, Wake-on-LAN |
 | **Migración** | Importa mRemoteNG, RDCMan, `.rdp`, PuTTY, MobaXterm, OpenSSH y CSV |
 | **Bóveda** | AES-256-GCM con contraseña maestra o el llavero del sistema, bloqueo automático, respaldo cifrado, archivo que puedes poner en tu propia carpeta sincronizada |
@@ -40,6 +44,14 @@ Al cerrar la ventana, la aplicación sigue en la bandeja del sistema mientras el
 1. Pulsa **+** y elige **Azure**. Escribe tu cuenta de empresa si quieres; con varias cuentas, crea una conexión para cada una.
 2. Inicia sesión en la página de Microsoft. La contraseña y la verificación en dos pasos no pasan por la aplicación.
 3. Para abrir siempre el mismo escritorio, entra a él, copia la dirección de la barra y pégala en *Enlace directo a un escritorio*.
+
+## Listas compartidas
+
+1. Abre **Listas compartidas**, crea una y guarda el archivo en una carpeta que todos puedan abrir y escribir: OneDrive, Dropbox, Google Drive o una carpeta de red.
+2. Invita a cada persona. La aplicación da un código para cada una; envíaselo por un medio distinto al de la carpeta.
+3. La otra persona elige *Unirse a una*, el archivo y su código.
+
+Quien solo puede usar no ve las contraseñas en la aplicación, pero su equipo las necesita para conectar, así que alguien con conocimientos podría sacarlas. Al quitar a una persona, cambia también las contraseñas que conocía. Más en [SECURITY.md](SECURITY.md).
 
 Consulta los cambios de cada versión en [CHANGELOG.md](CHANGELOG.md).
 
@@ -76,10 +88,13 @@ Datos de las ediciones gratuitas, consultados en diciembre de 2026.
 ## Lo que todavía no hace
 
 - Azure Virtual Desktop usa el cliente web de Microsoft, así que ahí el portapapeles es solo de texto y los archivos se suben y se descargan. Falta probarlo con una cuenta real de empresa; si algo falla, abre un reporte.
-- El RDP integrado no comparte impresoras ni micrófono y no usa RD Gateway. Para eso, el botón *Abrir con el cliente nativo* usa mstsc, FreeRDP o Windows App.
 - FTP y FTPS no pasan por un salto SSH.
-- El RDP se ha probado con xrdp y con FreeRDP (NLA). Falta una prueba documentada contra Windows Server; si algo falla, [abre un reporte](https://github.com/isramorante-balrog/SpeakFriend-Remote/issues).
-- No hay permisos por usuario ni auditoría centralizada para equipos.
+- El RDP se ha probado con xrdp y con FreeRDP, y el RD Gateway con [rdpgw](https://github.com/bolkedebruin/rdpgw). Falta una prueba contra Windows Server y su RD Gateway, y ahí también falta probar la impresora, porque esos servidores de prueba no imprimen; si algo falla, [abre un reporte](https://github.com/isramorante-balrog/SpeakFriend-Remote/issues).
+- El RD Gateway no usa tarjeta inteligente ni la verificación en dos pasos que abre una página web.
+- 1Password y Bitwarden se leen con sus herramientas `op` y `bw`, que hay que instalar aparte. Falta probarlos con cuentas reales.
+- Las grabaciones de escritorio no llevan sonido. Las de Azure y consolas web no existen todavía.
+- La actividad se guarda en la bóveda de cada persona; no hay auditoría central para equipos.
+- Usar todos los monitores funciona en la aplicación, no en el navegador.
 
 ## Desarrollo
 

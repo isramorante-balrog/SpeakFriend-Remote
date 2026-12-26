@@ -1,4 +1,4 @@
-# Runbook de RDP Manager Pro
+# Runbook de SpeakFriend Remote
 
 Todos los comandos son para **PowerShell 7 (`pwsh`)** y funcionan en Windows, macOS y Linux salvo que se indique. Ejecuta las fases en orden. Cada paso que publica o borra algo va solo y después de una verificación.
 
@@ -29,9 +29,9 @@ Resultado esperado: `✓ Logged in to github.com account <tu usuario>`. Si no ap
 **1.2 Descargar**
 
 ```powershell
-$Repo   = 'isramorante-balrog/rdp-manager-pro'
-$Tag    = 'v1.2.1'
-$Folder = Join-Path $HOME 'Downloads' "rdp-manager-pro-$Tag"
+$Repo   = 'isramorante-balrog/SpeakFriend-Remote'
+$Tag    = 'v1.3.0'
+$Folder = Join-Path $HOME 'Downloads' "speakfriend-remote-$Tag"
 New-Item -ItemType Directory -Path $Folder -Force | Out-Null
 gh release download $Tag --repo $Repo --pattern '*win-x64.exe' --pattern 'SHA256SUMS.txt' --dir $Folder
 Get-ChildItem $Folder
@@ -145,11 +145,11 @@ La búsqueda es automática. Para hacerla en el momento: *Ajustes*, *Apariencia*
 **2C.1 Ver qué versión hay publicada**
 
 ```powershell
-$Repo = 'isramorante-balrog/rdp-manager-pro'
+$Repo = 'isramorante-balrog/SpeakFriend-Remote'
 (Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest").tag_name
 ```
 
-`-Uri` es la misma dirección que consulta la aplicación. Resultado esperado: `v1.2.1` o posterior.
+`-Uri` es la misma dirección que consulta la aplicación. Resultado esperado: `v1.3.0` o posterior.
 
 **2C.2 Instalar.** Pulsa *Actualizar* en la barra superior y lee las novedades.
 
@@ -176,8 +176,8 @@ Resultado esperado: el archivo pesa más de 0 y la última línea no devuelve `T
 ## Fase 4. Preparar el código
 
 ```powershell
-git clone https://github.com/isramorante-balrog/rdp-manager-pro.git
-Set-Location rdp-manager-pro
+git clone https://github.com/isramorante-balrog/SpeakFriend-Remote.git
+Set-Location SpeakFriend-Remote
 node --version
 npm ci
 ```
@@ -229,13 +229,13 @@ ok   reopen: locked, nothing readable, data intact (1712 ms)
 
 ```powershell
 npm run dist
-$Exe = Get-Item 'release/win-unpacked/RDP Manager Pro.exe'
+$Exe = Get-Item 'release/win-unpacked/SpeakFriend Remote.exe'
 npm run test:packaged -- $Exe.FullName
 ```
 
-`npm run dist` usa `--publish never`, así que nunca sube nada. El argumento de `test:packaged` es el ejecutable: en Linux `release/linux-unpacked/rdp-manager-pro`; en macOS con Apple Silicon `release/mac-arm64/RDP Manager Pro.app/Contents/MacOS/RDP Manager Pro`.
+`npm run dist` usa `--publish never`, así que nunca sube nada. El argumento de `test:packaged` es el ejecutable: en Linux `release/linux-unpacked/rdp-manager-pro`; en macOS con Apple Silicon `release/mac-arm64/SpeakFriend Remote.app/Contents/MacOS/SpeakFriend Remote`.
 
-Resultado esperado: tres líneas `ok` y `version 1.2.1`.
+Resultado esperado: tres líneas `ok` y `version 1.3.0`.
 
 **5.3B Probar la actualización automática**
 
@@ -251,7 +251,7 @@ El primer argumento es la versión anterior y el segundo la nueva. Resultado esp
 **5.4 Ensayo en los tres sistemas**
 
 ```powershell
-$Repo = 'isramorante-balrog/rdp-manager-pro'
+$Repo = 'isramorante-balrog/SpeakFriend-Remote'
 gh workflow run release.yml --repo $Repo --ref main
 Start-Sleep -Seconds 10
 $RunId = gh run list --repo $Repo --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId'
@@ -270,10 +270,10 @@ Resultado esperado: `windows`, `linux` y `macos` en verde, y los dos `publish` o
 
 **6.1 Notas y número de versión**
 
-Agrega a `CHANGELOG.md` una sección `## 1.2.2`; de ahí salen las notas de la versión. Sin ella, la publicación se detiene. Compruébalo con `node scripts/release-notes.mjs 1.2.2`, que debe mostrar ese texto.
+Agrega a `CHANGELOG.md` una sección `## 1.3.1`; de ahí salen las notas de la versión. Sin ella, la publicación se detiene. Compruébalo con `node scripts/release-notes.mjs 1.3.1`, que debe mostrar ese texto.
 
 ```powershell
-$Version = '1.2.2'
+$Version = '1.3.1'
 npm version $Version --no-git-tag-version
 git add package.json package-lock.json CHANGELOG.md
 git commit -m "Version $Version"
@@ -311,16 +311,16 @@ Resultado esperado, con siete instaladores y la lista de huellas:
 
 ```json
 {
-  "tag": "v1.2.2",
+  "tag": "v1.3.1",
   "draft": false,
   "files": [
-    "RDP-Manager-Pro-1.2.2-linux-amd64.deb",
-    "RDP-Manager-Pro-1.2.2-linux-x86_64.AppImage",
-    "RDP-Manager-Pro-1.2.2-mac-arm64.dmg",
-    "RDP-Manager-Pro-1.2.2-mac-x64.dmg",
-    "RDP-Manager-Pro-1.2.2-win-arm64.exe",
-    "RDP-Manager-Pro-1.2.2-win-x64.exe",
-    "RDP-Manager-Pro-1.2.2-win-x64.zip",
+    "SpeakFriend-Remote-1.3.1-linux-amd64.deb",
+    "SpeakFriend-Remote-1.3.1-linux-x86_64.AppImage",
+    "SpeakFriend-Remote-1.3.1-mac-arm64.dmg",
+    "SpeakFriend-Remote-1.3.1-mac-x64.dmg",
+    "SpeakFriend-Remote-1.3.1-win-arm64.exe",
+    "SpeakFriend-Remote-1.3.1-win-x64.exe",
+    "SpeakFriend-Remote-1.3.1-win-x64.zip",
     "SHA256SUMS.txt"
   ]
 }

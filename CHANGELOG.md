@@ -1,14 +1,18 @@
 # Cambios / Changelog
 
-## 1.2.1
+## 1.3.0
 
 **Español**
-- Vuelven los instaladores para macOS, que faltaron en 1.1.0 y 1.2.0. En Windows y Linux no cambia nada más.
-- En macOS, después de actualizar, el sistema puede pedir tu contraseña para que la versión nueva use el llavero. Elige *Permitir siempre*.
+- **RDP Manager Pro ahora se llama SpeakFriend Remote.** Es la misma aplicación: tus conexiones, contraseñas y ajustes se conservan, y la actualización llega sola como siempre.
+- En Ubuntu y Debian (`.deb`), abre la aplicación desde el menú después de actualizar; esta vez no se vuelve a abrir sola.
+- En macOS, arrastra la aplicación nueva a *Aplicaciones* y borra la anterior.
+- Vuelven los instaladores para macOS, que faltaron en 1.1.0 y 1.2.0. El sistema puede pedir tu contraseña para que la versión nueva use el llavero: elige *Permitir siempre*.
 
 **English**
-- The macOS installers are back; 1.1.0 and 1.2.0 did not have them. Nothing else changes on Windows and Linux.
-- On macOS, after an update the system may ask for your password so the new version can use the keychain. Choose *Always Allow*.
+- **RDP Manager Pro is now called SpeakFriend Remote.** It is the same app: your connections, passwords and settings stay, and the update arrives by itself as always.
+- On Ubuntu and Debian (`.deb`), open the app from the menu after updating; this time it does not open again by itself.
+- On macOS, drag the new app to *Applications* and delete the previous one.
+- The macOS installers are back; 1.1.0 and 1.2.0 did not have them. The system may ask for your password so the new version can use the keychain: choose *Always Allow*.
 
 ## 1.2.0
 

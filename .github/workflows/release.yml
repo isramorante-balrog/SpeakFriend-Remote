@@ -8,7 +8,7 @@ permissions: { contents: read }
 jobs:
   windows:
     uses: ./.github/workflows/build.yml
-    with: { os: windows-latest, exe: "release/win-unpacked/RDP Manager Pro.exe" }
+    with: { os: windows-latest, exe: "release/win-unpacked/SpeakFriend Remote.exe" }
   linux:
     uses: ./.github/workflows/build.yml
     # The oldest Linux image keeps the native module compatible with older distributions.
@@ -16,7 +16,7 @@ jobs:
   macos:
     uses: ./.github/workflows/build.yml
     # Intel machines build both files. CI covers Apple Silicon.
-    with: { os: macos-15-intel, exe: "release/mac/RDP Manager Pro.app/Contents/MacOS/RDP Manager Pro" }
+    with: { os: macos-15-intel, exe: "release/mac/SpeakFriend Remote.app/Contents/MacOS/SpeakFriend Remote" }
   publish:
     if: github.ref_type == 'tag'
     needs: [windows, linux]

@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import type { UpdateState } from '../shared/types.ts';
 import { errText } from './context.ts';
 
+/** The first name of the repository. GitHub sends it to the current one, so it answers before and after the change of name. */
 export const REPO = 'isramorante-balrog/rdp-manager-pro';
 const HOURS = 3600_000;
 
@@ -20,13 +21,13 @@ export function newer(a: string, b: string): boolean {
 /** How this copy was installed, which decides the file it needs. */
 export type Kind = 'nsis' | 'mac' | 'appimage' | 'deb' | 'manual';
 export function kindOf(platform: string, exe: string, env: NodeJS.ProcessEnv, has: (f: string) => boolean = existsSync): Kind {
-  if (platform === 'win32') return has(path.join(path.dirname(exe), 'Uninstall RDP Manager Pro.exe')) ? 'nsis' : 'manual';
+  if (platform === 'win32') return has(path.join(path.dirname(exe), 'Uninstall SpeakFriend Remote.exe')) ? 'nsis' : 'manual';
   if (platform === 'darwin') return /\.app\/Contents\/MacOS\//.test(exe) ? 'mac' : 'manual';
   if (env.APPIMAGE) return 'appimage';
   return exe.startsWith('/opt/') && has('/usr/bin/dpkg') ? 'deb' : 'manual';
 }
 export function assetName(kind: Kind, arch: string, version: string): string | null {
-  const p = `RDP-Manager-Pro-${version}-`;
+  const p = `SpeakFriend-Remote-${version}-`;
   if (kind === 'nsis' && (arch === 'x64' || arch === 'arm64')) return `${p}win-${arch}.exe`;
   if (kind === 'mac' && (arch === 'x64' || arch === 'arm64')) return `${p}mac-${arch}.dmg`;
   if (arch === 'x64' && kind === 'appimage') return `${p}linux-x86_64.AppImage`;
@@ -129,7 +130,7 @@ export class Updates {
       const bundle = this.d.exe.slice(0, this.d.exe.indexOf('.app/') + 4), mnt = path.join(dir, 'mnt'), next = `${bundle}.new`, old = path.join(dir, 'old.app');
       await fs.mkdir(mnt);
       await run('/usr/bin/hdiutil', ['attach', '-nobrowse', '-readonly', '-noautoopen', '-mountpoint', mnt, file]);
-      try { await fs.rm(next, { recursive: true, force: true }); await run('/usr/bin/ditto', [path.join(mnt, 'RDP Manager Pro.app'), next]); }
+      try { await fs.rm(next, { recursive: true, force: true }); await run('/usr/bin/ditto', [path.join(mnt, 'SpeakFriend Remote.app'), next]); }
       finally { await run('/usr/bin/hdiutil', ['detach', '-force', mnt]).catch(() => {}); }
       await run('/usr/bin/codesign', ['--verify', '--deep', next]);
       await run('/bin/mv', [bundle, old]);

@@ -61,5 +61,5 @@ await step('it installs and opens again by itself', async () => {
   for (let i = 0; i < 180; i++) { if (await served() === version) return; await sleep(1000); }
   throw new Error(`still at ${await served() ?? 'nothing'}`);
 });
-await new Promise(r => win ? execFile('taskkill', ['/F', '/IM', 'RDP Manager Pro.exe'], r) : execFile('pkill', ['-x', process.platform === 'darwin' ? 'RDP Manager Pro' : 'rdp-manager-pro'], r));
+await new Promise(r => win ? execFile('taskkill', ['/F', '/IM', 'SpeakFriend Remote.exe'], r) : execFile('pkill', ['-x', process.platform === 'darwin' ? 'SpeakFriend Remote' : 'rdp-manager-pro'], r));
 process.exit();

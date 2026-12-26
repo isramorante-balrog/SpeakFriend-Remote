@@ -7,9 +7,12 @@
 5. Describe the change in `CHANGELOG.md`. The release notes come from there.
 6. After changing a shipped dependency, run `npm run notices`.
 
+`engine/ironrdp` is the RDP engine already compiled, so you do not need Rust. To move to a newer IronRDP, change `REV` in `engine/build.sh`, run it, and commit `engine/`. `engine/ironrdp.patch` holds our changes.
+
 | Folder | Contents |
 |---|---|
 | `src/main` | Vault, connections, tunnels, transfers. The only code with access to the system |
+| `engine` | IronRDP for WebAssembly: build script, our patch and the result |
 | `src/preload` | The narrow bridge between both sides |
 | `src/renderer` | Interface |
 | `src/browser` | What replaces the preload bridge inside a normal browser |

@@ -28,6 +28,7 @@ export function itemMenu(e: MouseEvent, i: Item, ids: string[] = [i.id]): void {
   const l: MenuItem[] = [{ label: L('Conectar', 'Connect'), run: () => connect(i) }];
   if (i.protocol === 'ssh') l.push({ label: L('Abrir archivos (SFTP)', 'Open files (SFTP)'), run: () => connect(i, 'sftp') });
   if (i.protocol === 'rdp') l.push({ label: L('Abrir con el cliente nativo', 'Open in the native client'), run: act(() => call('desk:native', i.id)) });
+  if (i.protocol === 'avd') l.push({ label: L('Abrir en Windows App', 'Open in the Windows App'), run: act(() => call('desk:native', i.id)) });
   l.push({ label: L('Abrir en otra ventana', 'Open in another window'), run: act(() => call('app:openWindow', i.id)) });
   if (i.mac) l.push({ label: L('Encender el equipo (Wake on LAN)', 'Wake the computer (Wake on LAN)'), run: act(async () => { await call('net:wake', i.id); toast(L('Señal de encendido enviada', 'Wake signal sent')); }) });
   menu(e, [...l, sep, { label: L('Copiar dirección', 'Copy address'), run: () => void call('clip:write', i.host) }, { label: i.favorite ? L('Quitar de favoritos', 'Remove from favourites') : L('Agregar a favoritos', 'Add to favourites'), run: () => void save([{ ...i, favorite: !i.favorite }]) }, { label: L('Duplicar', 'Duplicate'), run: act(() => duplicate(i)) }, edit, sep, del]);

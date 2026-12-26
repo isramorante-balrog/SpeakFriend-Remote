@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import init, { ClipboardData, DesktopSize, DeviceEvent, Extension, InputTransaction, SessionBuilder, setup, type Session } from 'ironrdp-wasm';
-import wasmUrl from '../../../node_modules/ironrdp-wasm/pkg/rdp_client_bg.wasm?url';
-import { Download } from 'lucide-react';
-import { bytes, call, L } from '../bridge.ts';
+import init, { ClipboardData, DesktopSize, DeviceEvent, Extension, InputTransaction, SessionBuilder, setup, type Session } from '../../../engine/ironrdp/ironrdp.js';
+import wasmUrl from '../../../engine/ironrdp/ironrdp_bg.wasm?url';
+import { ClipboardCopy, FolderDown, HardDrive, Volume2, VolumeX } from 'lucide-react';
+import type { DriveRequest, SharedDrive } from '../../shared/types.ts';
+import { bytes, call, inBrowser, L } from '../bridge.ts';
 import { fail, patchTab, toast, type Tab } from '../store.ts';
+import { IconBtn, menu } from '../ui/kit.tsx';
 import { DesktopBar, SessionCover } from './DesktopBar.tsx';
+import { dropped, type Offer } from './dropped.ts';
+import { useKeep } from './keep.tsx';
+import { Speaker, type SoundMessage } from './sound.ts';
 import { SCAN } from './keys.ts';
 
 let ready: Promise<unknown> | null = null;
 const load = () => ready ??= init({ module_or_path: wasmUrl }).then(() => setup('warn'), e => { ready = null; throw e; });
 
-interface RemoteFile { name: string; size: number; index: number; lock?: number }
+interface RemoteFile { name: string; size: number; index: number; dir: boolean; lock?: number }
+const pause = (ms: number) => new Promise<void>(ok => { setTimeout(ok, ms); });
 const CHUNK = 1 << 20, MAX_FILE = 2 ** 31 - 1;
 const KIND: Record<number, () => string> = {
   1: () => L('El usuario o la contraseña no son correctos.', 'The username or password is not correct.'),
@@ -30,7 +36,11 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
   const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null), ses = useRef<Session>(null);
   const [remote, setRemote] = useState<RemoteFile[]>([]), [busy, setBusy] = useState<string | null>(null), [scale, setScale] = useState(tab.item.options.scale ?? 'dynamic');
   const o = tab.item.options, sid = `${tab.id}#${tab.nonce}`;
-  const waiting = useRef(new Map<number, { ok(d: Uint8Array): void; no(e: Error): void }>()), stream = useRef(1), lastClip = useRef(''), pushClip = useRef(() => {}), upload = useRef<(f: File[]) => void>(() => {});
+  const waiting = useRef(new Map<number, { ok(d: Uint8Array): void; no(e: Error): void }>()), stream = useRef(1), stamp = useRef(''), offer = useRef<(f: Offer[]) => void>(() => {});
+  const speaker = useRef<Speaker>(null), last = useRef({ x: 0, y: 0, at: 0, buttons: 0 });
+  const [shared, setShared] = useState<SharedDrive[]>([]), [muted, setMuted] = useState(false);
+  const drives = useRef(new Map<number, SharedDrive>());
+  const push = useRef<(force?: boolean) => Promise<boolean>>(() => Promise.resolve(false));
   const scaleRef = useRef(scale); scaleRef.current = scale;
 
   const send = (...ev: DeviceEvent[]) => {
@@ -45,11 +55,12 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
 
   useEffect(() => {
     let off = false, timer: ReturnType<typeof setTimeout> | undefined;
-    const c = canvas.current!, files = new Map<number, File>(), held = new Map<string, () => DeviceEvent>();
+    const c = canvas.current!, files = new Map<number, Offer>(), held = new Map<string, () => DeviceEvent>();
     let ended = false;
+    const known = drives.current;
     const end = (state: 'closed' | 'error', detail?: string) => {
       if (off || ended) return;
-      ended = true; ses.current = null; setRemote([]);
+      ended = true; ses.current = null; setRemote([]); setShared([]); speaker.current?.close(); speaker.current = null; call('drive:close', sid).catch(() => {});
       waiting.current.forEach(w => w.no(new Error('CANCELLED'))); waiting.current.clear();
       patchTab(tab.id, { state, detail });
     };
@@ -60,47 +71,80 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
       const { w, h } = room();
       c.width = w; c.height = h;
       const b = new SessionBuilder();
-      b.username(t.username); b.password(t.password); if (t.domain) b.serverDomain(t.domain);
       b.destination(`${t.host.includes(':') ? `[${t.host}]` : t.host}:${t.port}`); b.proxyAddress(t.url); b.authToken('ticket');
       b.desktopSize(new DesktopSize(w, h)); b.renderCanvas(c);
       const ext = (k: string, v: unknown) => b.extension(new Extension(k, v));
+      // Without NLA a server can show its own sign in screen, so an empty name is fine there.
+      if (o.rdpNla !== false || t.username) ext('credentials_callback', () => ({ username: t.username, password: t.password, ...(t.domain ? { domain: t.domain } : {}) }));
       ext('enable_credssp', o.rdpNla !== false);
+      ext('client_name', 'SpeakFriend');
+      ext('gfx_h264', !o.rdpLegacyGraphics);
+      if (o.rdpSound !== false) { const sp = new Speaker(); speaker.current = sp; ext('audio_playback', (m: unknown) => { if (!off) sp.push(m as SoundMessage); }); }
+      const folders = await call('drive:open', sid, o.drives ?? []);
+      if (off) return;
+      if (folders.missing.length) toast(L(`No se pudo compartir: ${folders.missing.join(', ')}`, `Could not share: ${folders.missing.join(', ')}`), 'error');
+      ext('drives', folders.drives.map(d => ({ deviceId: d.id, name: d.name })));
+      ext('drive_request_callback', (q: DriveRequest) => {
+        if (q.op === 'announced') { if (!q.accepted) { toast(L('El equipo remoto no acepta carpetas compartidas. Puede estar desactivado por su administrador.', 'The remote computer does not accept shared folders. Its administrator may have turned them off.'), 'error'); setShared(l => l.filter(d => d.id !== q.deviceId)); } else if (!off) setShared(l => { const d = known.get(q.deviceId); return d && !l.some(x => x.id === d.id) ? [...l, d] : l; }); return; }
+        call('drive:op', sid, q).catch(() => ({ id: q.id, status: 0xc0000185 })).then(a => { if (q.id) ses.current?.invokeExtension(new Extension('drive_reply', a)); }).catch(() => { /* closing */ });
+      });
+      known.clear(); for (const d of folders.drives) known.set(d.id, d);
       ext('display_control', true);
       if (o.rdpLegacyGraphics) ext('legacy_graphics', true);
       b.canvasResizedCallback(() => { const d = ses.current?.desktopSize(); if (d) { c.width = d.width; c.height = d.height; } });
       b.setCursorStyleCallbackContext(c);
       b.setCursorStyleCallback((style: string, data?: string, x?: number, y?: number) => { c.style.cursor = style === 'hidden' ? 'none' : style === 'url' && data ? `url(${data}) ${x ?? 0} ${y ?? 0}, default` : 'default'; });
       const clip = o.clipboard !== false;
-      const give = async (force = false) => {
-        const s = ses.current;
-        if (!s || !clip) return;
-        const text = await call('clip:read');
-        if (!force && text === lastClip.current) return;
-        lastClip.current = text;
-        const d = new ClipboardData();
-        if (text) d.addText('text/plain', text);
-        await s.onClipboardPaste(d);
+      /** Tells the remote computer what can be pasted: files, or text with its formatted and image versions. */
+      const announce = (list: Offer[]) => {
+        files.clear(); list.forEach((f, i) => files.set(i, f));
+        ses.current?.invokeExtension(new Extension('initiate_file_copy', list.map(f => f.file)));
       };
-      pushClip.current = () => { if (!files.size) give().catch(() => {}); };
+      let giving: Promise<boolean> = Promise.resolve(false);
+      const give = (force = false): Promise<boolean> => giving = giving.catch(() => false).then(async () => {
+        const s = ses.current;
+        if (!s || !clip) return false;
+        const v = await call('clip:get', force ? '' : stamp.current);
+        if (!v || ses.current !== s) return false;
+        stamp.current = v.stamp;
+        if (v.files) { announce((await call('clip:files', sid)).map(file => ({ file }))); return true; }
+        files.clear();
+        const d = new ClipboardData();
+        if (v.text) d.addText('text/plain', v.text);
+        if (v.html) d.addText('text/html', v.html);
+        if (v.image) d.addBinary('image/png', v.image);
+        await s.onClipboardPaste(d);
+        return true;
+      });
+      push.current = give;
       b.remoteClipboardChangedCallback((d: ClipboardData) => {
         if (!clip) return;
-        for (const i of d.items()) if (i.mimeType() === 'text/plain') { const v = String(i.value()); lastClip.current = v; files.clear(); void call('clip:write', v); }
+        const v: { text?: string; html?: string; image?: Uint8Array } = {};
+        for (const i of d.items()) { const m = i.mimeType(), x: unknown = i.value(); if (m === 'text/plain') v.text = String(x); else if (m === 'text/html') v.html = String(x); else if (m === 'image/png') v.image = new Uint8Array(x as Uint8Array); }
+        if (!v.text && !v.html && !v.image) return;
+        files.clear(); setRemote([]);
+        call('clip:put', v).then(x => { stamp.current = x; }, () => {});
       });
       b.forceClipboardUpdateCallback(() => { setTimeout(() => { give(true).catch(() => {}); }); });
-      ext('files_available_callback', (l: { name: string; path?: string; fileSize?: number; size?: number }[], lock?: number) => { if (clip && !off) setRemote(l.map((f, index) => ({ name: f.name, size: Number(f.fileSize ?? f.size ?? 0), index, lock }))); });
+      ext('files_available_callback', (l: { name: string; path?: string; size?: number; isDirectory?: boolean }[], lock?: number) => {
+        if (!clip || off) return;
+        files.clear();
+        setRemote(l.map((f, index) => ({ name: f.path ? `${f.path}\\${f.name}` : f.name, size: Number(f.size ?? 0), index, dir: !!f.isDirectory, lock })));
+      });
       ext('file_contents_response_callback', (r: { streamId: number; isError: boolean; data: Uint8Array }) => { const p = waiting.current.get(r.streamId); waiting.current.delete(r.streamId); if (r.isError) p?.no(new Error(L('El equipo remoto no pudo leer el archivo.', 'The remote computer could not read the file.'))); else p?.ok(new Uint8Array(r.data)); });
       ext('file_contents_request_callback', (r: { streamId: number; index: number; flags: number; position: number; size: number }) => {
         const f = files.get(r.index);
         const reply = (data: Uint8Array, is_error = false) => { try { ses.current?.invokeExtension(new Extension('submit_file_contents', { stream_id: r.streamId, is_error, data })); } catch { /* closing */ } };
         if (!f) return reply(new Uint8Array(), true);
-        if (r.flags & 1) { const n = new Uint8Array(8); new DataView(n.buffer).setBigUint64(0, BigInt(f.size), true); return reply(n); }
+        if (r.flags & 1) { const n = new Uint8Array(8); new DataView(n.buffer).setBigUint64(0, BigInt(f.file.size), true); return reply(n); }
         const p = Number(r.position);
-        f.slice(p, p + r.size).arrayBuffer().then(a => reply(new Uint8Array(a)), () => reply(new Uint8Array(), true));
+        const part = f.blob ? f.blob.slice(p, p + r.size).arrayBuffer().then(a => new Uint8Array(a)) : call('clip:chunk', sid, r.index, p, r.size);
+        part.then(a => reply(a), () => reply(new Uint8Array(), true));
       });
-      upload.current = list => {
-        if (!ses.current || !clip) return;
-        files.clear(); list.forEach((f, i) => files.set(i, f));
-        try { ses.current.invokeExtension(new Extension('initiate_file_copy', list.map(f => ({ name: f.name, size: f.size, lastModified: f.lastModified })))); toast(L(`${list.length} archivo(s) listos: pulsa Ctrl+V dentro del equipo remoto`, `${list.length} file(s) ready: press Ctrl+V on the remote computer`)); } catch (e) { fail(new Error(reason(e))); }
+      offer.current = list => {
+        if (!ses.current || !clip || !list.length) return;
+        const n = list.filter(f => !f.file.path).length;
+        try { announce(list); toast(L(`${n} elemento(s) listos: pulsa Ctrl+V dentro del equipo remoto`, `${n} item(s) ready: press Ctrl+V on the remote computer`)); } catch (e) { fail(new Error(reason(e))); }
       };
       let s: Session;
       try { s = await b.connect(); }
@@ -120,19 +164,27 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
     };
     run().catch(e => end(e instanceof Error && e.message === 'CANCELLED' ? 'closed' : 'error', reason(e)));
 
-    const at = (e: MouseEvent) => { const r = c.getBoundingClientRect(); const lim = (n: number, m: number) => Math.max(0, Math.min(m - 1, Math.round(n))); return DeviceEvent.mouseMove(lim((e.clientX - r.left) * c.width / r.width, c.width), lim((e.clientY - r.top) * c.height / r.height, c.height)); };
-    const release = () => { held.forEach(f => send(f())); held.clear(); try { ses.current?.releaseAllInputs(); } catch { /* closing */ } };
+    const at = (e: MouseEvent) => { const r = c.getBoundingClientRect(); const lim = (n: number, m: number) => Math.max(0, Math.min(m - 1, Math.round(n))); const x = lim((e.clientX - r.left) * c.width / r.width, c.width), y = lim((e.clientY - r.top) * c.height / r.height, c.height); last.current = { x, y, at: Date.now(), buttons: e.buttons }; return DeviceEvent.mouseMove(x, y); };
+    const release = () => { held.forEach(f => type(f)); held.clear(); try { ses.current?.releaseAllInputs(); } catch { /* closing */ } };
+    // Ctrl+V waits until the remote computer knows what is on the clipboard here, and keys typed meanwhile keep their order.
+    let gate: Promise<void> | null = null;
+    const type = (f: () => DeviceEvent) => { if (gate) void gate.then(() => send(f())); else send(f()); };
     const key = (e: KeyboardEvent) => {
       // Ctrl+Tab and Ctrl+Shift+K/W/B stay in the app so a session can never trap the user.
       if (e.ctrlKey && (e.code === 'Tab' || (e.shiftKey && ['KeyK', 'KeyW', 'KeyB', 'KeyT'].includes(e.code)))) return;
       e.preventDefault(); e.stopPropagation();
       const down = e.type === 'keydown';
-      if (!down) { const up = held.get(e.code); held.delete(e.code); if (up) send(up()); return; }
+      if (!down) { const up = held.get(e.code); held.delete(e.code); if (up) type(up); return; }
       const altGr = e.getModifierState('AltGraph');
-      if (o.keyboard === 'unicode' && [...e.key].length === 1 && (altGr || !(e.ctrlKey || e.altKey || e.metaKey))) { const k = e.key; send(DeviceEvent.unicodePressed(k)); held.set(e.code, () => DeviceEvent.unicodeReleased(k)); return; }
+      if (o.keyboard === 'unicode' && [...e.key].length === 1 && (altGr || !(e.ctrlKey || e.altKey || e.metaKey))) { const k = e.key; type(() => DeviceEvent.unicodePressed(k)); held.set(e.code, () => DeviceEvent.unicodeReleased(k)); return; }
       if (e.key === 'Dead' && o.keyboard === 'unicode') return;
       const sc = SCAN[e.code];
-      if (sc) { send(DeviceEvent.keyPressed(sc)); held.set(e.code, () => DeviceEvent.keyReleased(sc)); }
+      if (e.code === 'KeyV' && e.ctrlKey && !e.altKey && !e.repeat && !gate && !o.viewOnly) {
+        // Windows needs a moment to take in a new list before the paste arrives.
+        const g = Promise.race([push.current().then(x => x ? pause(120) : undefined, () => {}), pause(3000)]).then(() => { if (gate === g) gate = null; });
+        gate = g;
+      }
+      if (sc) { type(() => DeviceEvent.keyPressed(sc)); held.set(e.code, () => DeviceEvent.keyReleased(sc)); }
     };
     let queued: DeviceEvent | null = null;
     const move = (e: MouseEvent) => { const first = !queued; queued?.free(); queued = at(e); if (first) requestAnimationFrame(() => { if (queued) { const q = queued; queued = null; send(q); } }); };
@@ -141,7 +193,7 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
     const up = (e: PointerEvent) => { e.preventDefault(); flush(); send(at(e), DeviceEvent.mouseButtonReleased(e.button)); };
     let acc = 0;
     const wheel = (e: WheelEvent) => { e.preventDefault(); const v = Math.abs(e.deltaY) >= Math.abs(e.deltaX); acc += (v ? -e.deltaY : e.deltaX) * (e.deltaMode ? 40 : 1); const n = Math.trunc(acc / 40); if (n) { acc -= n * 40; send(DeviceEvent.wheelRotations(v, Math.max(-6, Math.min(6, n)) * 40, 0)); } };
-    const focus = () => { pushClip.current(); try { ses.current?.synchronizeLockKeys(false, true, false, false); } catch { /* closing */ } };
+    const focus = () => { push.current().catch(() => {}); try { ses.current?.synchronizeLockKeys(false, true, false, false); } catch { /* closing */ } };
     c.addEventListener('keydown', key); c.addEventListener('keyup', key); c.addEventListener('pointermove', move); c.addEventListener('pointerdown', down); c.addEventListener('pointerup', up);
     c.addEventListener('wheel', wheel, { passive: false }); c.addEventListener('blur', release); c.addEventListener('focus', focus);
     const winFocus = () => { if (document.activeElement === c) focus(); };
@@ -163,10 +215,11 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
       off = true; clearTimeout(timer); ro.disconnect(); removeEventListener('focus', winFocus); removeEventListener('blur', release);
       for (const [n, f] of [['keydown', key], ['keyup', key], ['pointermove', move], ['pointerdown', down], ['pointerup', up], ['wheel', wheel], ['blur', release], ['focus', focus]] as [string, EventListener][]) c.removeEventListener(n, f);
       try { ses.current?.shutdown(); } catch { /* gone */ } ses.current = null;
+      speaker.current?.close(); speaker.current = null; call('drive:close', sid).catch(() => {});
     };
   }, [sid]);
 
-  useEffect(() => { if (focused && tab.state === 'open') canvas.current?.focus(); }, [focused, tab.state, visible]);
+  useEffect(() => { if (!focused || tab.state !== 'open') return; const t = setTimeout(() => canvas.current?.focus()); return () => clearTimeout(t); }, [focused, tab.state, visible]);
 
   const request = (f: RemoteFile, flags: number, position: number, size: number) => new Promise<Uint8Array>((ok, no) => {
     const id = stream.current++;
@@ -174,28 +227,63 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
     waiting.current.set(id, { ok: d => { clearTimeout(t); ok(d); }, no: e => { clearTimeout(t); no(e); } });
     try { ses.current!.invokeExtension(new Extension('request_file_contents', { stream_id: id, file_index: f.index, flags, position, size, clip_data_id: f.lock })); } catch (e) { clearTimeout(t); waiting.current.delete(id); no(new Error(reason(e))); }
   });
-  const download = async (f: RemoteFile) => {
+  /** Brings every file copied on the remote computer, folders included, piece by piece so that size does not matter to memory. */
+  const fetchAll = async (where: 'folder' | 'clipboard') => {
     if (busy) return;
-    setBusy('0%');
+    const list = remote, total = list.reduce((a, f) => a + f.size, 0);
+    let id: string | null = null, done = 0;
     try {
-      const h = await request(f, 1, 0, 8);
-      const size = Number(new DataView(h.buffer, h.byteOffset).getBigUint64(0, true));
-      if (size > MAX_FILE) throw new Error(L('Los archivos de más de 2 GB se copian mejor por SFTP o una unidad compartida.', 'Files over 2 GB are better copied over SFTP or a shared drive.'));
-      const parts: Uint8Array<ArrayBuffer>[] = [];
-      for (let p = 0; p < size;) { const d = await request(f, 2, p, Math.min(CHUNK, size - p)); if (!d.length) throw new Error(L('La copia se cortó antes de terminar.', 'The copy ended early.')); parts.push(new Uint8Array(d)); p += d.length; setBusy(`${Math.round(100 * p / size)}%`); }
-      const saved = await call('app:saveFile', f.name.split(/[\\/]/).pop() || 'file', new Uint8Array(await new Blob(parts).arrayBuffer()));
-      if (saved) toast(L(`Guardado en ${saved}`, `Saved to ${saved}`));
-    } catch (e) { fail(e); } finally { setBusy(null); }
+      id = await call('save:begin', where);
+      if (!id) return;
+      setBusy('0%');
+      for (const f of list) {
+        if (f.dir) { await call('save:write', id, f.name, null); continue; }
+        const h = await request(f, 1, 0, 8), size = Number(new DataView(h.buffer, h.byteOffset).getBigUint64(0, true));
+        if (size > MAX_FILE) throw new Error(L('Los archivos de más de 2 GB se copian mejor por SFTP o una carpeta compartida.', 'Files over 2 GB are better copied over SFTP or a shared folder.'));
+        if (!size) await call('save:write', id, f.name, new Uint8Array());
+        for (let p = 0; p < size;) {
+          const d = await request(f, 2, p, Math.min(CHUNK, size - p));
+          if (!d.length) throw new Error(L('La copia se cortó antes de terminar.', 'The copy ended early.'));
+          await call('save:write', id, f.name, d);
+          p += d.length; done += d.length; setBusy(`${Math.min(99, Math.round(100 * done / Math.max(total, size, 1)))}%`);
+        }
+      }
+      const at = await call('save:end', id, true); id = null;
+      if (where === 'clipboard') { stamp.current = (await call('clip:get', ''))?.stamp ?? ''; setRemote([]); toast(L('Listo: pégalos en cualquier carpeta de este equipo', 'Ready: paste them in any folder on this computer')); }
+      else { setRemote([]); toast(L(`Guardado en ${at}`, `Saved to ${at}`)); }
+    } catch (e) { if (id) call('save:end', id, false).catch(() => {}); fail(e); } finally { setBusy(null); }
   };
 
-  return <div className={`desk ${scale}`} ref={box} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const l = [...e.dataTransfer.files]; if (l.length) upload.current(l); }}>
+  const share = async (readOnly: boolean) => {
+    const folder = await call('app:pickFolder');
+    if (!folder || !ses.current) return;
+    const { drives: l, missing } = await call('drive:open', sid, [{ path: folder, readOnly }]);
+    if (missing.length) throw new Error(L('No se puede leer esa carpeta.', 'That folder cannot be read.'));
+    for (const d of l) { drives.current.set(d.id, d); ses.current.invokeExtension(new Extension('add_drive', { deviceId: d.id, name: d.name })); }
+    canvas.current?.focus();
+  };
+  const unshare = (d: SharedDrive) => { try { ses.current?.invokeExtension(new Extension('remove_drive', { deviceId: d.id })); } catch { /* closing */ } setShared(l => l.filter(x => x.id !== d.id)); call('drive:stop', sid, d.id).catch(fail); };
+
+  // One pixel and back resets the idle clock of Windows without touching what is on the screen, also in view only mode.
+  useKeep(tab, () => {
+    const s = ses.current, { x, y, at, buttons } = last.current;
+    if (!s || buttons || Date.now() - at < 5000) return;
+    for (const dx of [x ? -1 : 1, 0]) { const tx = new InputTransaction(); tx.addEvent(DeviceEvent.mouseMove(x + dx, y)); try { s.applyInputs(tx); } catch { /* closing */ } }
+  });
+
+  return <div className={`desk ${scale}`} ref={box} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); dropped(e.dataTransfer).then(l => offer.current(l), fail); }}>
     <canvas ref={canvas} tabIndex={0} onContextMenu={e => e.preventDefault()} aria-label={tab.item.name} />
     <SessionCover tab={tab} native />
     {tab.state === 'open' && <DesktopBar tab={tab} scale={scale} setScale={setScale} shot={canvas} keys={[
       { label: 'Ctrl+Alt+Supr', run: () => chord('ControlLeft', 'AltLeft', 'Delete') }, { label: L('Tecla Windows', 'Windows key'), run: () => chord('MetaLeft') },
-      { label: 'Alt+Tab', run: () => chord('AltLeft', 'Tab') }, { label: L('Administrador de tareas', 'Task Manager'), run: () => chord('ControlLeft', 'ShiftLeft', 'Escape') }, { label: 'Win+R', run: () => chord('MetaLeft', 'KeyR') }]} />}
+      { label: 'Alt+Tab', run: () => chord('AltLeft', 'Tab') }, { label: L('Administrador de tareas', 'Task Manager'), run: () => chord('ControlLeft', 'ShiftLeft', 'Escape') }, { label: 'Win+R', run: () => chord('MetaLeft', 'KeyR') }]}>
+      <IconBtn label={shared.length ? L('Carpetas compartidas', 'Shared folders') : L('Compartir una carpeta', 'Share a folder')} on={shared.length > 0} onClick={e => menu(e, [{ label: L('Compartir una carpeta…', 'Share a folder…'), run: () => { share(false).catch(fail); } }, { label: L('Compartir solo para leer…', 'Share as read only…'), run: () => { share(true).catch(fail); } }, ...(shared.length ? [{ label: '', sep: true }] : []), ...shared.map(d => ({ label: L(`Dejar de compartir "${d.name}"`, `Stop sharing "${d.name}"`), run: () => unshare(d) }))])}><HardDrive size={15} /></IconBtn>
+      {o.rdpSound !== false && <IconBtn label={muted ? L('Activar el sonido', 'Turn sound on') : L('Silenciar', 'Mute')} on={muted} onClick={() => { if (speaker.current) speaker.current.muted = !muted; setMuted(!muted); }}>{muted ? <VolumeX size={15} /> : <Volume2 size={15} />}</IconBtn>}
+    </DesktopBar>}
     {remote.length > 0 && <div className="rfiles"><b>{L('Archivos copiados en el equipo remoto', 'Files copied on the remote computer')}</b>
-      {remote.slice(0, 50).map(f => <button type="button" key={f.index} disabled={!!busy} onClick={() => void download(f)}><Download size={13} />{f.name}<small>{f.size ? bytes(f.size) : ''}</small></button>)}
+      <ul>{remote.slice(0, 100).map(f => <li key={f.index}>{f.name}<small>{f.dir ? L('carpeta', 'folder') : f.size ? bytes(f.size) : ''}</small></li>)}</ul>
+      <button type="button" className="primary" disabled={!!busy} onClick={() => void fetchAll('clipboard')}><ClipboardCopy size={14} />{L('Copiar a este equipo', 'Copy to this computer')}</button>
+      <button type="button" disabled={!!busy} onClick={() => void fetchAll('folder')}><FolderDown size={14} />{inBrowser ? L('Guardar en Descargas', 'Save to Downloads') : L('Guardar en una carpeta…', 'Save to a folder…')}</button>
       <footer>{busy}<button type="button" onClick={() => setRemote([])}>{L('Ocultar', 'Hide')}</button></footer></div>}
   </div>;
 }

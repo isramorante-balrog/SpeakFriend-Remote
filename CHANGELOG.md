@@ -1,5 +1,27 @@
 # Cambios / Changelog
 
+## 1.4.0
+
+**Español**
+- **Azure Virtual Desktop y Windows 365.** Elige *Azure* al crear una conexión. Se abre en una pestaña con el cliente web oficial de Microsoft; cada cuenta guarda su propio inicio de sesión y puedes ir directo a un escritorio pegando su enlace. Ahí el portapapeles es de texto y los archivos se pasan con *subir* y *descargar*, como en cualquier navegador.
+- **Mantener activa.** El icono de la taza en la pestaña envía una señal inofensiva para que la sesión no se bloquee ni se cierre por inactividad, y evita que tu equipo se suspenda. Sirve en RDP, VNC, SSH, Telnet, SFTP, FTP y Azure. Se puede dejar puesto por conexión o para todas, y cambiar cada cuánto. Si tu empresa bloquea la sesión por otra regla, esa regla manda.
+- **Carpetas y unidades compartidas en RDP.** Aparecen como unidades en el equipo remoto. Agrégalas en la conexión o con la sesión abierta, completas o solo para leer.
+- **Copiar y pegar completo en RDP.** Texto, texto con formato, imágenes, archivos y carpetas, en ambos sentidos. Lo copiado allá se puede pegar en cualquier carpeta de este equipo.
+- **Sonido en RDP**, con botón para silenciar.
+- Motor de RDP más nuevo, compilado en este proyecto.
+- Al elegir una pestaña ya puedes escribir sin hacer otro clic.
+- Si vienes de 1.2.0: RDP Manager Pro ahora se llama SpeakFriend Remote. Es la misma aplicación y conserva todo; las notas de 1.3.0 explican los detalles para Ubuntu, Debian y macOS.
+
+**English**
+- **Azure Virtual Desktop and Windows 365.** Choose *Azure* when you create a connection. It opens in a tab with the official Microsoft web client; each account keeps its own sign in, and you can go straight to a desktop by pasting its link. The clipboard there is text only and files go through *upload* and *download*, as in any browser.
+- **Keep alive.** The cup icon on the tab sends a harmless signal so the session does not lock or close when idle, and keeps your computer from going to sleep. It works in RDP, VNC, SSH, Telnet, SFTP, FTP and Azure. It can stay on for one connection or for all, and you choose how often. If your company locks the session through another rule, that rule wins.
+- **Shared folders and drives in RDP.** They appear as drives on the remote computer. Add them in the connection or while the session is open, in full or read only.
+- **Complete copy and paste in RDP.** Text, formatted text, images, files and folders, both ways. What you copy there can be pasted in any folder on this computer.
+- **Sound in RDP**, with a mute button.
+- A newer RDP engine, built in this project.
+- After choosing a tab you can type without another click.
+- Coming from 1.2.0: RDP Manager Pro is now called SpeakFriend Remote. It is the same app and keeps everything; the 1.3.0 notes have the details for Ubuntu, Debian and macOS.
+
 ## 1.3.0
 
 **Español**

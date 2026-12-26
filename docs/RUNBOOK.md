@@ -12,7 +12,7 @@ Todos los comandos son para **PowerShell 7 (`pwsh`)** y funcionan en Windows, ma
 | [6](#fase-6-publicar-una-versión) | Publicar una versión | **Sí** |
 | [7](#fase-7-retirar-una-versión) | Retirar una versión | **Sí, borra** |
 
-Para usar la aplicación bastan las fases 1 a 3. El uso desde el navegador está en [2B](#fase-2b-usarla-desde-el-navegador).
+Para usar la aplicación bastan las fases 1 a 3. El uso desde el navegador está en [2B](#fase-2b-usarla-desde-el-navegador), Azure en [2D](#fase-2d-azure-virtual-desktop) y las carpetas compartidas, el portapapeles y *Mantener activa* en [2E](#fase-2e-carpetas-portapapeles-y-mantener-activa).
 
 ## Fase 1. Descargar, verificar e instalar
 
@@ -30,7 +30,7 @@ Resultado esperado: `✓ Logged in to github.com account <tu usuario>`. Si no ap
 
 ```powershell
 $Repo   = 'isramorante-balrog/SpeakFriend-Remote'
-$Tag    = 'v1.3.0'
+$Tag    = 'v1.4.0'
 $Folder = Join-Path $HOME 'Downloads' "speakfriend-remote-$Tag"
 New-Item -ItemType Directory -Path $Folder -Force | Out-Null
 gh release download $Tag --repo $Repo --pattern '*win-x64.exe' --pattern 'SHA256SUMS.txt' --dir $Folder
@@ -149,13 +149,81 @@ $Repo = 'isramorante-balrog/SpeakFriend-Remote'
 (Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest").tag_name
 ```
 
-`-Uri` es la misma dirección que consulta la aplicación. Resultado esperado: `v1.3.0` o posterior.
+`-Uri` es la misma dirección que consulta la aplicación. Resultado esperado: `v1.4.0` o posterior.
 
 **2C.2 Instalar.** Pulsa *Actualizar* en la barra superior y lee las novedades.
 
 > **STOP & VERIFY:** confirma que no tienes trabajo a medias en sesiones abiertas y que tu respaldo (fase 3) está al día antes de pulsar *Actualizar y reiniciar*. Las sesiones se cierran.
 
 Éxito: la aplicación se cierra, vuelve a abrir y *Ajustes* muestra la versión nueva. Si dice que la huella no coincide, no se instaló nada; vuelve a intentarlo más tarde.
+
+## Fase 2D. Azure Virtual Desktop
+
+**2D.1 Comprobar que tu red llega al servicio**
+
+```powershell
+$Avd = 'https://windows.cloud.microsoft/'
+(Invoke-WebRequest -Uri $Avd -MaximumRedirection 5).StatusCode
+```
+
+| Parámetro | Significado |
+|---|---|
+| `-Uri` | Cliente web de Microsoft para Azure Virtual Desktop y Windows 365 |
+| `-MaximumRedirection` | Cuántos saltos se siguen hasta la página final |
+
+Resultado esperado: `200`. Si falla, revisa el proxy o el firewall de tu empresa.
+
+> **STOP & VERIFY:** confirma el `200` y que tu cuenta tiene un escritorio asignado antes de crear la conexión. Sin escritorio asignado, la página abre vacía.
+
+**2D.2 Crear la conexión.** Pulsa **+**, elige *Azure*, escribe tu cuenta (opcional) y pulsa *Guardar y conectar*. Inicia sesión en la página de Microsoft. Éxito: ves tus escritorios y, al abrir uno, sigue en la misma pestaña.
+
+**2D.3 Ir directo a un escritorio.** Abre el escritorio, copia la dirección de la barra y pégala en *Enlace directo a un escritorio*. Tiene esta forma:
+
+```text
+https://windows.cloud.microsoft/webclient/avd/<id del área de trabajo>/<id del recurso>
+```
+
+**2D.4 Abrir en la app de Windows (solo Windows).** Con el enlace directo guardado, usa *Abrir con el cliente nativo*. Requiere [Windows App](https://learn.microsoft.com/windows-app/). Ahí sí hay portapapeles de archivos y varios monitores, si tu empresa lo permite.
+
+## Fase 2E. Carpetas, portapapeles y mantener activa
+
+**2E.1 Preparar una carpeta para compartir**
+
+```powershell
+$Share = Join-Path $HOME 'Compartida'
+New-Item -ItemType Directory -Path $Share -Force | Out-Null
+Get-ChildItem $Share -Recurse | Select-Object FullName, Length
+```
+
+| Parámetro | Significado |
+|---|---|
+| `-Path` | Carpeta que verá el equipo remoto |
+| `-Force` | No da error si ya existe, y no borra nada |
+| `-Recurse` | Muestra también lo que hay en las subcarpetas |
+
+> **STOP & VERIFY:** confirma que en la lista no hay nada que el servidor no deba ver o borrar antes de compartirla. Si solo vas a enviar archivos, elige *solo para leer*.
+
+**2E.2 Compartirla.** En la conexión RDP: *Opciones*, *Agregar carpeta*. Con la sesión abierta: barra superior del escritorio, icono de disco, *Compartir una carpeta*. Compruébalo dentro del equipo remoto con Windows:
+
+```powershell
+Test-Path '\\tsclient\Compartida'
+Copy-Item '\\tsclient\Compartida\prueba.txt' -Destination $HOME
+Get-FileHash (Join-Path $HOME 'prueba.txt') -Algorithm SHA256
+```
+
+`\\tsclient` es tu equipo visto desde el remoto; `-Destination` es la carpeta de allá. Resultado esperado: `True` y el mismo `Hash` que da `Get-FileHash` en tu equipo.
+
+**2E.3 Copiar y pegar.** Copia en un lado y pega en el otro. Cuando copias archivos en el remoto aparece un aviso: *Copiar a este equipo* los deja listos para pegar aquí, y *Guardar en una carpeta* los guarda directo. Los archivos de más de 2 GB van mejor por la carpeta compartida.
+
+**2E.4 Mantener activa.** Pulsa la taza en la barra de la sesión o el clic derecho en la pestaña. En *Opciones* de la conexión se deja fija y se cambia cada cuánto (60 segundos si no lo cambias). En Windows remoto puedes ver el tiempo inactivo:
+
+```powershell
+query user
+```
+
+Resultado esperado: la columna `IDLE TIME` de tu sesión no pasa de `1`.
+
+> **STOP & VERIFY:** confirma que las reglas de tu empresa permiten mantener sesiones abiertas antes de dejarlo fijo. La aplicación no cambia ninguna política del servidor.
 
 ## Fase 3. Respaldar y restaurar
 
@@ -203,7 +271,7 @@ npm run check
 $LASTEXITCODE
 ```
 
-Resultado esperado: `Test Files 5 passed`, `Tests 29 passed` y `0`.
+Resultado esperado: `Test Files 6 passed`, `Tests 37 passed` y `0`.
 
 **5.2 Aplicación real contra un servidor de prueba**
 
@@ -215,7 +283,7 @@ npm run test:browser # necesita Google Chrome instalado
 $LASTEXITCODE
 ```
 
-Resultado esperado: nueve líneas `ok` en cada prueba, ninguna con `FAIL`, y `0`.
+Resultado esperado: doce líneas `ok` en la primera prueba y nueve en la segunda, ninguna con `FAIL`, y `0`.
 
 ```text
 ok   ask for the host key, sign in and type (393 ms)
@@ -235,7 +303,7 @@ npm run test:packaged -- $Exe.FullName
 
 `npm run dist` usa `--publish never`, así que nunca sube nada. El argumento de `test:packaged` es el ejecutable: en Linux `release/linux-unpacked/rdp-manager-pro`; en macOS con Apple Silicon `release/mac-arm64/SpeakFriend Remote.app/Contents/MacOS/SpeakFriend Remote`.
 
-Resultado esperado: tres líneas `ok` y `version 1.3.0`.
+Resultado esperado: tres líneas `ok` y `version 1.4.0`.
 
 **5.3B Probar la actualización automática**
 
@@ -270,10 +338,10 @@ Resultado esperado: `windows`, `linux` y `macos` en verde, y los dos `publish` o
 
 **6.1 Notas y número de versión**
 
-Agrega a `CHANGELOG.md` una sección `## 1.3.1`; de ahí salen las notas de la versión. Sin ella, la publicación se detiene. Compruébalo con `node scripts/release-notes.mjs 1.3.1`, que debe mostrar ese texto.
+Agrega a `CHANGELOG.md` una sección `## 1.4.1`; de ahí salen las notas de la versión. Sin ella, la publicación se detiene. Compruébalo con `node scripts/release-notes.mjs 1.4.1`, que debe mostrar ese texto.
 
 ```powershell
-$Version = '1.3.1'
+$Version = '1.4.1'
 npm version $Version --no-git-tag-version
 git add package.json package-lock.json CHANGELOG.md
 git commit -m "Version $Version"
@@ -311,16 +379,16 @@ Resultado esperado, con siete instaladores y la lista de huellas:
 
 ```json
 {
-  "tag": "v1.3.1",
+  "tag": "v1.4.1",
   "draft": false,
   "files": [
-    "SpeakFriend-Remote-1.3.1-linux-amd64.deb",
-    "SpeakFriend-Remote-1.3.1-linux-x86_64.AppImage",
-    "SpeakFriend-Remote-1.3.1-mac-arm64.dmg",
-    "SpeakFriend-Remote-1.3.1-mac-x64.dmg",
-    "SpeakFriend-Remote-1.3.1-win-arm64.exe",
-    "SpeakFriend-Remote-1.3.1-win-x64.exe",
-    "SpeakFriend-Remote-1.3.1-win-x64.zip",
+    "SpeakFriend-Remote-1.4.1-linux-amd64.deb",
+    "SpeakFriend-Remote-1.4.1-linux-x86_64.AppImage",
+    "SpeakFriend-Remote-1.4.1-mac-arm64.dmg",
+    "SpeakFriend-Remote-1.4.1-mac-x64.dmg",
+    "SpeakFriend-Remote-1.4.1-win-arm64.exe",
+    "SpeakFriend-Remote-1.4.1-win-x64.exe",
+    "SpeakFriend-Remote-1.4.1-win-x64.zip",
     "SHA256SUMS.txt"
   ]
 }
@@ -355,6 +423,9 @@ gh release delete "v$Version" --repo $Repo --cleanup-tag
 | `src/main/files.ts` | SFTP, FTP y FTPS | `npm run test:e2e`, paso *download over SFTP* |
 | `src/main/tunnels.ts` | Túneles | `npm run test:e2e`, paso *local tunnel* |
 | `src/main/gateway.ts`, `rdcleanpath.ts` | Puente de RDP y VNC | `npm run test:e2e`, paso *RDP engine*; la sesión completa se prueba con un servidor RDP |
+| `src/main/drives.ts`, `pickup.ts` | Carpetas compartidas y archivos copiados | `npx vitest run test/unit/drives.test.ts` |
+| `src/renderer/views/keep.tsx` | Mantener activa | `npm run test:e2e`, paso *Azure*; `query user` en un Windows remoto |
+| `engine/` | Motor de RDP compilado | `bash engine/build.sh` lo vuelve a crear; después, `npm run test:e2e` |
 | `src/main/web.ts`, `src/browser` | Acceso desde el navegador | `npm run test:browser` |
 | `src/main/updates.ts` | Buscar e instalar versiones nuevas | `npm run test:update` |
 | `electron-builder.yml` | Instaladores | `npm run test:packaged` |

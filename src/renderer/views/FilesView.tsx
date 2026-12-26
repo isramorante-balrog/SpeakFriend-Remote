@@ -4,6 +4,7 @@ import type { FileEntry } from '../../shared/types.ts';
 import { bytes, call, explain, L, on, pathOf, platform, when } from '../bridge.ts';
 import { ask, confirm, fail, patchTab, toast, useStore, type Tab } from '../store.ts';
 import { Dialog, IconBtn, menu, type MenuItem } from '../ui/kit.tsx';
+import { useKeep } from './keep.tsx';
 import { SessionCover } from './DesktopBar.tsx';
 
 type Side = 'local' | 'remote';
@@ -27,6 +28,7 @@ export function FilesView({ tab }: { tab: Tab }) {
     return () => { off = true; a(); b(); call('fs:close', sid).catch(() => {}); };
   }, [sid]);
 
+  useKeep(tab, () => { call('fs:ping', sid).catch(() => {}); });
   const transfer = async (dir: 'up' | 'down', src: { path: string; dir: boolean }[], dest: string) => {
     if (!src.length) return;
     try {

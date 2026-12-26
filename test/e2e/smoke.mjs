@@ -54,6 +54,46 @@ await step('the RDP engine loads and explains a closed port', async () => {
   await page.locator('.node', { hasText: 'Importado' }).dblclick();
   await page.locator('.slot:not([hidden]) .cover .why', { hasText: 'ECONNREFUSED' }).waitFor();
 });
+await step('files go to the clipboard of the system and back', async () => {
+  const id = await call(page, 'save:begin', 'clipboard');
+  await page.evaluate(async i => { for (const [n, t] of [['uno ñ.txt', 'uno'], ['dir\\dos.txt', 'dos']]) { const r = await window.bridge.call('save:write', i, n, new TextEncoder().encode(t)); if (!r.ok) throw new Error(r.error); } }, id);
+  await call(page, 'save:end', id, true);
+  const names = (await call(page, 'clip:files', 'x')).map(f => `${f.path ?? ''}/${f.name}`).sort();
+  if (names.join() !== '/dir,/uno ñ.txt,dir/dos.txt') throw new Error(names.join());
+  if (!(await call(page, 'clip:get', '')).files) throw new Error('not seen as files');
+  if (process.platform === 'win32') {
+    const { execFileSync } = await import('node:child_process');
+    const n = execFileSync('powershell.exe', ['-NoProfile', '-STA', '-Command', '(Get-Clipboard -Format FileDropList).Count'], { encoding: 'utf8' }).trim();
+    if (n !== '2') throw new Error(`Windows sees ${n} files`);
+  }
+});
+await step('text, format and image share the clipboard', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const got = await page.evaluate(async b => {
+    const put = v => window.bridge.call('clip:put', v), read = async l => (await window.bridge.call('clip:get', l)).value;
+    const stamp = (await put({ text: 'hola ñ', html: '<b>hola ñ</b>' })).value, same = await read(stamp), t = await read('');
+    await put({ image: new Uint8Array(b) }); const i = await read(stamp);
+    return { same, text: t.text, html: /<b>hola ñ<\/b>/.test(t.html ?? ''), image: (i.image?.length ?? 0) > 50 };
+  }, [...png]);
+  if (JSON.stringify(got) !== '{"same":null,"text":"hola ñ","html":true,"image":true}') throw new Error(JSON.stringify(got));
+});
+await step('Azure opens in its own signed in space, with popups, clipboard and keep-alive', async () => {
+  // Stands in for Microsoft's site, which needs an account.
+  await app.evaluate(({ session }) => {
+    session.fromPartition('persist:avd-main').protocol.handle('https', q => new Response(new URL(q.url).host.startsWith('login') ? '<script>opener.postMessage("token","*");close()</script>' : `<body><script>
+      window.moves=0; addEventListener('mousemove',()=>moves++); addEventListener('message',e=>{ window.got=e.data; });
+      window.login=()=>{ window.open('https://login.microsoftonline.com/x','p','width=400,height=400'); };</script></body>`, { headers: { 'content-type': 'text/html' } }));
+  });
+  await call(page, 'doc:saveItems', [{ ...(await call(page, 'doc:get')).items.find(i => i.name === 'Importado'), id: 'avd', name: 'Nube', protocol: 'avd', host: 'windows.cloud.microsoft', port: 443, username: '', credMode: 'ask', options: { keepAwake: true, keepEvery: 5 } }]);
+  await page.locator('.node', { hasText: 'Nube' }).dblclick();
+  await page.waitForSelector('.tab:has-text("Nube") .keep');
+  const js = c => app.evaluate(({ webContents }, x) => webContents.getAllWebContents().find(w => w.getType() === 'webview').executeJavaScript(x, true), c);
+  await page.waitForTimeout(1000);
+  await js('login()');
+  await page.waitForTimeout(5500);
+  const r = await js('navigator.clipboard.readText().then(()=>"ok",e=>e.name).then(c=>({c,got:window.got,moves:window.moves,ua:/electron|speakfriend|rdp-manager/i.test(navigator.userAgent),node:typeof require}))');
+  if (r.c !== 'ok' || r.got !== 'token' || !r.moves || r.ua || r.node !== 'undefined') throw new Error(JSON.stringify(r));
+});
 await app.close();
 await step('reopen: locked, nothing readable, data intact', async () => {
   if (/Demo|demo|Secreta|Importado/.test(readFileSync(path.join(profile, 'vault.json'), 'utf8'))) throw new Error('the vault leaks data');

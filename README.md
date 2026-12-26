@@ -8,10 +8,11 @@
 
 | | |
 |---|---|
-| **Protocolos** | RDP, VNC, SSH, Telnet, SFTP, FTP, FTPS, terminal local y consolas web |
+| **Protocolos** | RDP, Azure Virtual Desktop y Windows 365, VNC, SSH, Telnet, SFTP, FTP, FTPS, terminal local y consolas web |
 | **Sesiones** | Pestañas sin límite, vista de 1, 2 o 4 sesiones y ventanas adicionales |
 | **Navegador** | La misma interfaz en tu navegador, en una dirección local fija, con un botón para pasar de un lado al otro |
-| **RDP** | NLA, resolución que se ajusta a la ventana, portapapeles de texto y archivos en ambos sentidos, capturas, botón para abrir la conexión en el cliente nativo |
+| **RDP** | NLA, resolución que se ajusta a la ventana, copiar y pegar texto, imágenes, archivos y carpetas en ambos sentidos, carpetas compartidas como unidades, sonido, capturas, botón para abrir la conexión en el cliente nativo |
+| **Mantener activa** | Un botón en la pestaña evita que la sesión se bloquee o se cierre por inactividad |
 | **SSH** | Contraseña, llave o agente, saltos encadenados, CPU, RAM y disco del servidor en vivo, registro de sesión, escribir en varias terminales a la vez |
 | **Túneles** | Locales, remotos y SOCKS5, sin límite y con inicio automático |
 | **Archivos** | Dos paneles, arrastrar y soltar, carpetas completas, cola con cancelación, editor de texto y permisos |
@@ -33,6 +34,12 @@ No hay cuenta, telemetría, publicidad ni versión de pago. Lo único que la apl
 3. Marca *Iniciar con el equipo, en segundo plano* si quieres que la dirección responda siempre. Sin eso, la aplicación tiene que estar abierta.
 
 Al cerrar la ventana, la aplicación sigue en la bandeja del sistema mientras el acceso esté activo. Solo responde a este equipo y a los navegadores que apruebes. En el navegador, `Ctrl+W`, `Ctrl+T` y `Ctrl+N` los toma el propio navegador; en Chrome y Edge, la pantalla completa los envía a la sesión.
+
+## Azure Virtual Desktop
+
+1. Pulsa **+** y elige **Azure**. Escribe tu cuenta de empresa si quieres; con varias cuentas, crea una conexión para cada una.
+2. Inicia sesión en la página de Microsoft. La contraseña y la verificación en dos pasos no pasan por la aplicación.
+3. Para abrir siempre el mismo escritorio, entra a él, copia la dirección de la barra y pégala en *Enlace directo a un escritorio*.
 
 Consulta los cambios de cada versión en [CHANGELOG.md](CHANGELOG.md).
 
@@ -68,7 +75,8 @@ Datos de las ediciones gratuitas, consultados en diciembre de 2026.
 
 ## Lo que todavía no hace
 
-- El RDP integrado no tiene sonido, no comparte unidades ni impresoras y no usa RD Gateway. Para eso, el botón *Abrir con el cliente nativo* usa mstsc, FreeRDP o Windows App.
+- Azure Virtual Desktop usa el cliente web de Microsoft, así que ahí el portapapeles es solo de texto y los archivos se suben y se descargan. Falta probarlo con una cuenta real de empresa; si algo falla, abre un reporte.
+- El RDP integrado no comparte impresoras ni micrófono y no usa RD Gateway. Para eso, el botón *Abrir con el cliente nativo* usa mstsc, FreeRDP o Windows App.
 - FTP y FTPS no pasan por un salto SSH.
 - El RDP se ha probado con xrdp y con FreeRDP (NLA). Falta una prueba documentada contra Windows Server; si algo falla, [abre un reporte](https://github.com/isramorante-balrog/SpeakFriend-Remote/issues).
 - No hay permisos por usuario ni auditoría centralizada para equipos.

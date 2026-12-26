@@ -4,7 +4,7 @@ import { PROTOCOLS, uid } from '../shared/types.ts';
 import { call, explain, inBrowser, L, on, quick, setLang } from './bridge.ts';
 
 export type TabState = 'connecting' | 'open' | 'closed' | 'error';
-export interface Tab { id: string; item: Item; as: Protocol; state: TabState; detail?: string; nonce: number; activity: boolean }
+export interface Tab { id: string; item: Item; as: Protocol; state: TabState; detail?: string; nonce: number; activity: boolean; keep?: boolean }
 export type Layout = 'one' | 'cols' | 'rows' | 'grid';
 export const SLOTS: Record<Layout, number> = { one: 1, cols: 2, rows: 2, grid: 4 };
 
@@ -67,9 +67,9 @@ const place = (id: string | null, tabs = state.tabs): Partial<State> => {
   return { slots, focus, tabs: tabs.map(t => t.id === id ? { ...t, activity: false } : t) };
 };
 export const show = (id: string | null): void => set(place(id));
-export function connect(item: Item, as: Protocol = item.protocol): void {
+export function connect(item: Item, as: Protocol = item.protocol, keep = item.options.keepAwake ?? state.doc?.settings.keepAwake ?? false): void {
   if (item.kind === 'folder') return;
-  const tab: Tab = { id: uid(), item, as, state: 'connecting', nonce: 0, activity: false };
+  const tab: Tab = { id: uid(), item, as, state: 'connecting', nonce: 0, activity: false, keep };
   // In split view a new session goes to an empty pane if there is one.
   const free = state.slots.indexOf(null);
   if (state.slots[state.focus] && free >= 0) state = { ...state, focus: free };
@@ -130,11 +130,11 @@ export async function probeAll(): Promise<void> {
 export const inputs = new Map<string, (d: string) => void>();
 
 /* ---------- moving between the app window and the browser ---------- */
-const packed = (): Handoff => ({ tabs: state.tabs.map(t => ({ item: t.item, as: t.as })), layout: state.layout });
+const packed = (): Handoff => ({ tabs: state.tabs.map(t => ({ item: t.item, as: t.as, keep: t.keep })), layout: state.layout });
 function unpack(h: Handoff | null): void {
   if (!h?.tabs.length) return;
   if (h.layout in SLOTS) setLayout(h.layout as Layout);
-  for (const t of h.tabs) connect(state.doc?.items.find(i => i.id === t.item.id) ?? t.item, t.as);
+  for (const t of h.tabs) connect(state.doc?.items.find(i => i.id === t.item.id) ?? t.item, t.as, t.keep);
 }
 /** Reopens every session on the other side and closes it here. */
 export async function moveOver(): Promise<void> {

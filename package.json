@@ -1,8 +1,8 @@
 {
   "name": "rdp-manager-pro",
   "productName": "SpeakFriend Remote",
-  "version": "1.3.0",
-  "description": "Free and open source multi-protocol remote connection manager: RDP, VNC, SSH, Telnet, SFTP, FTP/FTPS.",
+  "version": "1.4.0",
+  "description": "Free and open source multi-protocol remote connection manager: RDP, Azure Virtual Desktop, VNC, SSH, Telnet, SFTP, FTP/FTPS.",
   "license": "MIT",
   "author": {
     "name": "isramorante-balrog",
@@ -41,7 +41,6 @@
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "fast-xml-parser": "^5.12.1",
-    "ironrdp-wasm": "^1.3.0",
     "lucide-react": "^1.95.0",
     "playwright-core": "^1.66.1",
     "react": "^19.3.1",

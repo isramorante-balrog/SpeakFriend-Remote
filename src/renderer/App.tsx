@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AppWindow, ArrowUpCircle, Columns2, FolderInput, Globe, Grid2x2, KeyRound, Lock, PanelLeft, Plus, Rows2, Search, Settings, Square, SquareTerminal, TextCursorInput, Waypoints, X } from 'lucide-react';
+import { AppWindow, ArrowUpCircle, Coffee, Columns2, FolderInput, Globe, Grid2x2, KeyRound, Lock, PanelLeft, Plus, Rows2, Search, Settings, Square, SquareTerminal, TextCursorInput, Waypoints, X } from 'lucide-react';
 import type { Item } from '../shared/types.ts';
 import { call, explain, inBrowser, isMac, L } from './bridge.ts';
 import { act, boot, closeModal, closeOthers, closeTab, confirm, connect, cycle, enter, fail, get, kindOf, localTerminal, moveTab, open, quickConnect, reconnect, set, setDoc, setLayout, show, useStore, type Layout, type Tab } from './store.ts';
@@ -12,6 +12,7 @@ import { CredentialsDialog, ImportDialog, SnippetsDialog, TunnelsDialog } from '
 import { Palette } from './dialogs/Palette.tsx';
 import { ConfirmDialog, InputDialog, PromptDialog } from './dialogs/Prompts.tsx';
 import { SettingsDialog } from './dialogs/Settings.tsx';
+import { canKeep, KeepAwake, keepLabel, toggleKeep } from './views/keep.tsx';
 import { FilesView } from './views/FilesView.tsx';
 import { RdpView } from './views/RdpView.tsx';
 import { TerminalView } from './views/TerminalView.tsx';
@@ -45,7 +46,7 @@ export function App() {
   }, []);
   if (!vault) return <div className="drag" />;
   return <div className={`app ${isMac && !inBrowser ? 'mac' : ''} ${inBrowser ? 'inbrowser' : ''} ${zen ? 'zen' : ''}`}>
-    {!doc ? <Gate /> : <><Titlebar /><div className="main">{sidebar && <Sidebar />}<Workspace /></div>
+    {!doc ? <Gate /> : <><KeepAwake /><Titlebar /><div className="main">{sidebar && <Sidebar />}<Workspace /></div>
       {modals.map((m, i) => { switch (m.type) { case 'edit': return <EditDialog key={m.item.id} item={m.item} isNew={m.isNew} />; case 'credentials': return <CredentialsDialog key={i} />; case 'snippets': return <SnippetsDialog key={i} />; case 'tunnels': return <TunnelsDialog key={i} />; case 'settings': return <SettingsDialog key={i} />; case 'import': return <ImportDialog key={i} />; case 'browser': return <BrowserDialog key={i} />; case 'update': return <UpdateDialog key={i} />; case 'palette': return <Palette key={i} />; case 'confirm': return <ConfirmDialog key={i} m={m} />; case 'input': return <InputDialog key={`${i}${m.label}`} m={m} />; } })}
       {prompts[0] && <PromptDialog key={prompts[0].id} {...prompts[0]} />}</>}
     <MenuHost /><div className="toasts" role="status">{toasts.map(t => <div key={t.id} className={t.kind}>{t.text}<IconBtn label={L('Cerrar', 'Close')} onClick={() => set({ toasts: get().toasts.filter(x => x.id !== t.id) })}><X size={13} /></IconBtn></div>)}</div>
@@ -94,8 +95,8 @@ function Workspace() {
   const cur = slots[focus];
   return <main className="work">{tabs.length > 0 && <div className="tabs" role="tablist" onDoubleClick={e => { if (e.target === e.currentTarget) show(null); }}>
     {tabs.map(t => <div key={t.id} role="tab" tabIndex={0} aria-selected={t.id === cur} className={`tab ${t.id === cur ? 'on' : slots.includes(t.id) ? 'vis' : ''}`} title={`${t.item.name}\n${t.item.host}`} style={t.item.color ? { boxShadow: `inset 0 2px ${t.item.color}` } : undefined} draggable onDragStart={e => e.dataTransfer.setData('application/x-rmp-tab', t.id)} onDragOver={e => { if (e.dataTransfer.types.includes('application/x-rmp-tab')) e.preventDefault(); }} onDrop={e => { const id = e.dataTransfer.getData('application/x-rmp-tab'); if (id) moveTab(id, t.id); }}
-      onMouseDown={e => { if (e.button === 0) show(t.id); if (e.button === 1) { e.preventDefault(); void closeTab(t.id); } }} onKeyDown={e => { if (e.key === 'Enter') show(t.id); }} onContextMenu={e => menu(e, [{ label: L('Reconectar', 'Reconnect'), run: () => reconnect(t.id) }, { label: L('Duplicar sesión', 'Duplicate session'), run: () => connect(t.item, t.as) }, ...(t.item.updatedAt === 0 && t.item.id !== 'local' ? [{ label: L('Guardar conexión', 'Save connection'), run: () => open({ type: 'edit', item: t.item, isNew: true }) }] : []), { label: '', sep: true }, { label: L('Cerrar', 'Close'), run: () => void closeTab(t.id) }, { label: L('Cerrar las demás', 'Close the others'), disabled: tabs.length < 2, run: () => void closeOthers(t.id) }, { label: L('Cerrar todas', 'Close all'), run: () => void closeOthers(null) }])}>
-      <ProtoIcon p={t.as} size={14} /><span>{t.item.name}</span><b className={`dot ${t.state} ${t.activity ? 'act' : ''}`} /><IconBtn label={L('Cerrar', 'Close')} onMouseDown={e => e.stopPropagation()} onClick={() => void closeTab(t.id)}><X size={12} /></IconBtn></div>)}
+      onMouseDown={e => { if (e.button === 0) show(t.id); if (e.button === 1) { e.preventDefault(); void closeTab(t.id); } }} onKeyDown={e => { if (e.key === 'Enter') show(t.id); }} onContextMenu={e => menu(e, [{ label: L('Reconectar', 'Reconnect'), run: () => reconnect(t.id) }, ...(canKeep(t) ? [{ label: keepLabel(t), run: () => toggleKeep(t) }] : []), { label: L('Duplicar sesión', 'Duplicate session'), run: () => connect(t.item, t.as) }, ...(t.item.updatedAt === 0 && t.item.id !== 'local' ? [{ label: L('Guardar conexión', 'Save connection'), run: () => open({ type: 'edit', item: t.item, isNew: true }) }] : []), { label: '', sep: true }, { label: L('Cerrar', 'Close'), run: () => void closeTab(t.id) }, { label: L('Cerrar las demás', 'Close the others'), disabled: tabs.length < 2, run: () => void closeOthers(t.id) }, { label: L('Cerrar todas', 'Close all'), run: () => void closeOthers(null) }])}>
+      <ProtoIcon p={t.as} size={14} /><span>{t.item.name}</span>{t.keep && canKeep(t) && <Coffee size={12} className="keep" aria-label={L('Se mantiene activa', 'Kept alive')} />}<b className={`dot ${t.state} ${t.activity ? 'act' : ''}`} /><IconBtn label={L('Cerrar', 'Close')} onMouseDown={e => e.stopPropagation()} onClick={() => void closeTab(t.id)}><X size={12} /></IconBtn></div>)}
     <IconBtn label={L('Inicio', 'Home')} onClick={() => show(null)}><Plus size={15} /></IconBtn></div>}
     <div className={`slots l-${layout}`}>
       {tabs.map(t => { const i = slots.indexOf(t.id); return <div key={t.id} className={`slot s${i} ${layout !== 'one' && i === focus ? 'focus' : ''}`} hidden={i < 0} onPointerDownCapture={() => { if (i >= 0 && get().focus !== i) set({ focus: i }); }}><View t={t} visible={i >= 0} focused={i >= 0 && i === focus} /></div>; })}

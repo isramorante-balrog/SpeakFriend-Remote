@@ -48,6 +48,8 @@ const ES: [RegExp, string][] = [
   [/requires network level authentication/, 'El servidor exige autenticación a nivel de red (NLA). Actívala en las opciones de la conexión.'],
   [/did not answer with RDP/, 'El servidor no respondió con RDP. Revisa el puerto.'],
   [/did not answer in time/, 'El servidor RDP no respondió a tiempo.'],
+  [/Direct links to the Windows App/, 'Los enlaces directos a Windows App solo funcionan en Windows.'],
+  [/save the direct link of the desktop/, 'Para abrirlo en Windows App, guarda el enlace directo del escritorio y tu cuenta.'],
   [/not a text file/, 'No es un archivo de texto (UTF-8), así que no se puede editar aquí.'],
   [/too large to edit/, 'El archivo es demasiado grande para editarlo aquí (límite de 5 MB). Descárgalo.'],
   [/already exists/, 'Ya existe un elemento con ese nombre.'],

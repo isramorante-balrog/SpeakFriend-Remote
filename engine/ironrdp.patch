@@ -1,0 +1,216 @@
+diff --git a/crates/ironrdp-connector/src/connection.rs b/crates/ironrdp-connector/src/connection.rs
+index 0a5cdfc..86beb97 100644
+--- a/crates/ironrdp-connector/src/connection.rs
++++ b/crates/ironrdp-connector/src/connection.rs
+@@ -195,6 +195,8 @@ pub struct ConnectionResult {
+     pub message_channel_id: Option<u16>,
+     pub share_id: u32,
+     pub static_channels: StaticChannelSet,
++    /// Frames received on other channels during the finalization, for the session to process before any other.
++    pub early_channel_data: Vec<u8>,
+     pub desktop_size: DesktopSize,
+     /// The server's Input capability flags from the Server Demand Active PDU.
+     ///
+@@ -2555,6 +2557,7 @@ impl Sequence for ClientConnector {
+                                     user_channel_id: connection_activation.user_channel_id(),
+                                     message_channel_id: self.message_channel_id,
+                                     share_id,
++                                    early_channel_data: connection_activation.take_early_channel_data(),
+                                     static_channels: static_channels.with_rdp_security(self.rdp_security.clone()),
+                                     desktop_size,
+                                     input_flags,
+diff --git a/crates/ironrdp-connector/src/connection_activation.rs b/crates/ironrdp-connector/src/connection_activation.rs
+index 7b25911..ce87853 100644
+--- a/crates/ironrdp-connector/src/connection_activation.rs
++++ b/crates/ironrdp-connector/src/connection_activation.rs
+@@ -48,6 +48,7 @@ pub struct ConnectionActivationSequence {
+     // here (rather than duplicated into every state variant).
+     io_channel_id: u16,
+     user_channel_id: u16,
++    early_channel_data: Vec<u8>,
+ }
+ 
+ /// Factory producing fresh [`ConnectionActivationSequence`] instances.
+@@ -155,6 +156,7 @@ impl ConnectionActivationSequence {
+             config,
+             io_channel_id,
+             user_channel_id,
++            early_channel_data: Vec::new(),
+         }
+     }
+ 
+@@ -181,6 +183,36 @@ impl ConnectionActivationSequence {
+         self
+     }
+ 
++    /// Whole frames received on other channels before the activation ended, in order. The session must process them first.
++    pub fn take_early_channel_data(&mut self) -> Vec<u8> {
++        mem::take(&mut self.early_channel_data)
++    }
++
++    /// FreeRDP servers open their channels, sound among them, as soon as the client confirms the capabilities.
++    /// Those frames can arrive in the middle of the finalization, and are not Share Control PDUs.
++    fn hold_channel_data(&mut self, input: &[u8]) -> bool {
++        const MAX_HELD: usize = 1 << 20;
++        // Frames under legacy RDP security were decrypted already, so the session could not read them again.
++        if self.rdp_security.is_some() || self.early_channel_data.len() + input.len() > MAX_HELD {
++            return false;
++        }
++        let Ok(ctx) = ironrdp_pdu::mcs::decode_send_data_indication(input) else {
++            return false;
++        };
++        if ctx.channel_id == self.io_channel_id {
++            return false;
++        }
++        let hold = match self.state {
++            ConnectionActivationState::ConnectionFinalization { .. } => true,
++            ConnectionActivationState::CapabilitiesExchange => rdp::headers::decode_share_control(ctx).is_err(),
++            _ => false,
++        };
++        if hold {
++            self.early_channel_data.extend_from_slice(input);
++        }
++        hold
++    }
++
+     /// Accepts plaintext after inbound security processing and protects the resulting wire output.
+     /// Initial activation enters here after the connector handles message-channel traffic.
+     /// Calling `Sequence::step` on that input would decrypt it twice.
+@@ -232,6 +264,10 @@ impl ConnectionActivationSequence {
+             return Ok(Written::Nothing);
+         }
+ 
++        if self.hold_channel_data(input) {
++            return Ok(Written::Nothing);
++        }
++
+         let (written, next_state) = match mem::take(&mut self.state) {
+             ConnectionActivationState::Consumed
+             | ConnectionActivationState::Finalized { .. }
+diff --git a/crates/ironrdp-web/src/clipboard.rs b/crates/ironrdp-web/src/clipboard.rs
+index acc2064..c54d905 100644
+--- a/crates/ironrdp-web/src/clipboard.rs
++++ b/crates/ironrdp-web/src/clipboard.rs
+@@ -20,7 +20,7 @@ use ironrdp::cliprdr::pdu::{
+     ClipboardFormat, ClipboardFormatId, ClipboardFormatName, ClipboardGeneralCapabilityFlags, FORMAT_NAME_FILE_LIST,
+     FileContentsFlags, FileContentsRequest, FileContentsResponse, FormatDataRequest, FormatDataResponse, LockDataId,
+ };
+-use ironrdp_cliprdr_format::bitmap::{dib_to_png, dibv5_to_png, png_to_cf_dibv5};
++use ironrdp_cliprdr_format::bitmap::{dib_to_png, dibv5_to_png, png_to_cf_dib, png_to_cf_dibv5};
+ use ironrdp_cliprdr_format::html::{cf_html_to_plain_html, plain_html_to_cf_html};
+ use ironrdp_core::{IntoOwned as _, impl_as_any};
+ use tracing::{error, info, trace, warn};
+@@ -223,6 +223,9 @@ pub(crate) struct WasmClipboard {
+     remote_mapping: HashMap<ClipboardFormatId, String>,
+     remote_formats_to_read: Vec<ClipboardFormatId>,
+ 
++    /// CF_DIB is there too when CF_DIBV5 is fetched. xrdp lists CF_DIBV5 but answers it with an error.
++    dib_fallback: bool,
++
+     /// Deferred file list paste: when the remote FormatList includes FileGroupDescriptorW,
+     /// we store its format ID here and trigger `SendInitiatePaste` only after all text/image
+     /// formats have been fetched (or immediately if no text/image formats are present).
+@@ -258,6 +261,7 @@ impl WasmClipboard {
+ 
+             remote_mapping: HashMap::new(),
+             remote_formats_to_read: Vec::new(),
++            dib_fallback: false,
+             pending_file_list_paste: None,
+         }
+     }
+@@ -288,9 +292,9 @@ impl WasmClipboard {
+                 }
+                 MIME_PNG => {
+                     formats.extend([
+-                        // We don't provide CF_DIB, because it could be synthesized from
+-                        // CF_DIBV5 on the remote side.
++                        // Windows can synthesize CF_DIB from CF_DIBV5, but xrdp only looks for CF_DIB.
+                         ClipboardFormat::new(ClipboardFormatId::CF_DIBV5),
++                        ClipboardFormat::new(ClipboardFormatId::CF_DIB),
+                         FORMAT_PNG.into(),
+                         FORMAT_MIME_PNG.into(),
+                     ]);
+@@ -367,6 +371,11 @@ impl WasmClipboard {
+                 let buffer = png_to_cf_dibv5(png_data)?;
+                 FormatDataResponse::new_data(buffer)
+             }
++            ClipboardFormatId::CF_DIB => {
++                let png_data = find_binary_content_by_mime(MIME_PNG)?;
++                let buffer = png_to_cf_dib(png_data)?;
++                FormatDataResponse::new_data(buffer)
++            }
+             FORMAT_MIME_PNG_ID | FORMAT_PNG_ID => {
+                 let png_data = find_binary_content_by_mime(MIME_PNG)?;
+                 FormatDataResponse::new_data(png_data)
+@@ -458,6 +467,7 @@ impl WasmClipboard {
+         self.pending_file_list_paste = file_list.map(|(_, format)| format.id());
+ 
+         let html = mime_html.or(win_html);
++        self.dib_fallback = png.or(mime_png).is_none() && dibv5.is_some() && dib.is_some();
+         let image = png.or(mime_png).or(dibv5).or(dib);
+ 
+         // Queued in the order of the list (`remote_formats_to_read` is fetched from its end).
+@@ -546,6 +556,8 @@ impl WasmClipboard {
+ 
+         if let Some(item) = item {
+             self.remote_clipboard.add(item);
++        } else if pending_format == ClipboardFormatId::CF_DIBV5 && core::mem::take(&mut self.dib_fallback) {
++            self.remote_formats_to_read.push(ClipboardFormatId::CF_DIB);
+         }
+ 
+         if let Some(format) = self.remote_formats_to_read.last() {
+diff --git a/crates/ironrdp-web/src/session.rs b/crates/ironrdp-web/src/session.rs
+index beaad25..0f65175 100644
+--- a/crates/ironrdp-web/src/session.rs
++++ b/crates/ironrdp-web/src/session.rs
+@@ -1478,7 +1478,17 @@ impl iron_remote_desktop::Session for Session {
+         // The interval runs only while pictures are pending, so other sessions never wake for it.
+         let mut decode_interval = None;
+ 
++        // A busy server can keep a frame ready at all times. Without a pause the page would never run its own
++        // handlers, and the keyboard and mouse would seem dead until the server calmed down.
++        const TURNS_PER_PAUSE: u32 = 16;
++        let mut turns: u32 = 0;
++
+         let disconnect_reason = 'outer: loop {
++            turns = turns.wrapping_add(1);
++            if turns.is_multiple_of(TURNS_PER_PAUSE) {
++                gloo_timers::future::TimeoutFuture::new(0).await;
++            }
++
+             let decodes_pending = active_stage
+                 .get_dvc::<GraphicsPipelineClient>()
+                 .is_some_and(|gfx| gfx.processor().has_pending_decodes());
+@@ -1942,6 +1952,12 @@ impl iron_remote_desktop::Session for Session {
+                                 }
+                                 active_stage.set_window_support_level(window_support_level);
+                                 suppress_output_support = reactivated_suppress_output_support;
++                                let early = connection_activation.take_early_channel_data();
++                                if !early.is_empty() {
++                                    let (_, buffered) = framed.get_inner_mut();
++                                    let later = core::mem::replace(buffered, BytesMut::from(early.as_slice()));
++                                    buffered.extend_from_slice(&later);
++                                }
+                                 break 'activation_seq;
+                             }
+                         }
+@@ -3219,7 +3235,7 @@ async fn connect(
+         crate::entra::perform_entra_auth(&mut framed, &mut connector, sign_assertion).await?;
+     }
+ 
+-    let connection_result = ironrdp_futures::connect_finalize(
++    let mut connection_result = ironrdp_futures::connect_finalize(
+         upgraded,
+         connector,
+         &mut framed,
+@@ -3236,7 +3252,9 @@ async fn connect(
+     // Dropping them leaves the server waiting for replies that never come.
+     // UNTESTED: No test drives `connect` over a WebSocket, so nothing checks that this leftover reaches `run`.
+     // `monitor_layout_tests` covers the other half, where `run` reads a leftover before the socket.
+-    let (ws, leftover) = framed.into_inner();
++    let (ws, later) = framed.into_inner();
++    let mut leftover = BytesMut::from(core::mem::take(&mut connection_result.early_channel_data).as_slice());
++    leftover.extend_from_slice(&later);
+ 
+     Ok((connection_result, ws, leftover))
+ }

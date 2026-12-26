@@ -253,5 +253,5 @@ export function detect(name: string, text: string, password?: string): ImportRes
 export function toRdpFile(i: Item, username: string, domain: string): string {
   const clean = (s: string) => s.replace(/[\r\n]/g, '');
   const host = i.host.includes(':') ? `[${i.host}]` : i.host;
-  return [`full address:s:${clean(host)}:${i.port}`, `username:s:${clean(domain ? `${domain}\\${username}` : username)}`, 'screen mode id:i:2', 'use multimon:i:0', 'audiomode:i:0', 'redirectclipboard:i:1', 'redirectprinters:i:1', 'drivestoredirect:s:', `enablecredsspsupport:i:${i.options.rdpNla === false ? 0 : 1}`, 'authentication level:i:2', 'prompt for credentials:i:0', 'smart sizing:i:1', 'dynamic resolution:i:1', ''].join('\r\n');
+  return [`full address:s:${clean(host)}:${i.port}`, `username:s:${clean(domain ? `${domain}\\${username}` : username)}`, 'screen mode id:i:2', 'use multimon:i:0', `audiomode:i:${i.options.rdpSound === false ? 2 : 0}`, 'redirectclipboard:i:1', 'redirectprinters:i:1', `drivestoredirect:s:${(i.options.drives ?? []).map(d => d.path).filter(d => /^[a-z]:\\?$/i.test(d)).map(d => d[0]!.toUpperCase() + ':\\;').join('')}`, `enablecredsspsupport:i:${i.options.rdpNla === false ? 0 : 1}`, 'authentication level:i:2', 'prompt for credentials:i:0', 'smart sizing:i:1', 'dynamic resolution:i:1', ''].join('\r\n');
 }

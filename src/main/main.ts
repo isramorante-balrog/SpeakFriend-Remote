@@ -1,15 +1,18 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net as enet, nativeImage, powerMonitor, protocol, safeStorage, session, shell, Tray, type WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net as enet, nativeImage, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type Session, type WebContents } from 'electron';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import dgram from 'node:dgram';
 import { existsSync, promises as fs, readFileSync, watchFile, writeFileSync, unwatchFile } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { newItem, parseQuick, uid, type Doc, type Handoff, type Item, type PromptReq, type PromptRes, type Rpc, type VaultStatus } from '../shared/types.ts';
+import { avdIds, newItem, parseQuick, uid, type Clip, type Doc, type Handoff, type Item, type PromptReq, type PromptRes, type Rpc, type VaultStatus } from '../shared/types.ts';
 import { emit, errText, type Ctx, type Peer } from './context.ts';
+import { driveName, Drives } from './drives.ts';
 import { Files } from './files.ts';
 import { Gateway } from './gateway.ts';
 import { detect, fromSshConfig, toCsv, toRdpFile } from './importers.ts';
+import { Pickup } from './pickup.ts';
 import { redact, resolveCreds } from './resolve.ts';
 import { askCreds, Cancelled, tcpConnect } from './ssh.ts';
 import { localItem, Terminals } from './terminals.ts';
@@ -63,7 +66,7 @@ const ctx: Ctx = {
     return existsSync(old) ? old : path.join(app.getPath('documents'), 'SpeakFriend Remote', 'logs');
   },
 };
-const terms = new Terminals(ctx), files = new Files(ctx), gateway = new Gateway(ctx), tunnels = new Tunnels(ctx, peers);
+const terms = new Terminals(ctx), files = new Files(ctx), gateway = new Gateway(ctx), tunnels = new Tunnels(ctx, peers), drives = new Drives(), pickup = new Pickup(u => putClip({ [URIS]: u }));
 
 /** Saves and tells every window about the new state. */
 async function commit(): Promise<Doc> {
@@ -90,7 +93,7 @@ let idle: NodeJS.Timeout | undefined;
 async function lock(): Promise<void> {
   clearInterval(idle);
   unwatchFile(vault.file);
-  terms.closeAll(); files.closeAll(); tunnels.stopAll(); gateway.closeAll();
+  terms.closeAll(); files.closeAll(); tunnels.stopAll(); gateway.closeAll(); drives.closeAll();
   for (const p of prompts.values()) p.done(null);
   prompts.clear(); temp.clear();
   await vault.lock();
@@ -137,6 +140,40 @@ async function saveAs(p: Peer, name: string, data: string | Uint8Array): Promise
   return r.filePath;
 }
 
+/** The dialog also serves browsers, which cannot tell the app where a folder is. */
+async function pickFolder(p: Peer): Promise<string | null> {
+  const o = { properties: ['openDirectory' as const, 'createDirectory' as const] };
+  if (p instanceof BrowserPeer) app.focus({ steal: true });
+  const r = p instanceof BrowserPeer ? await dialog.showOpenDialog(o) : await dialog.showOpenDialog(winOf(p), o);
+  return r.filePaths[0] ?? null;
+}
+
+const URIS = 'text/uri-list';
+async function readClip(): Promise<Clip> {
+  const got = new Map<string, Buffer>();
+  for (const item of await clipboard.read()) for (const t of [URIS, 'text/plain', 'text/html', 'image/png'] as const) {
+    if (!item.types.includes(t) || got.has(t)) continue;
+    // Another program may clear the clipboard between both steps.
+    const b = await item.getType(t).catch(() => null);
+    if (b) got.set(t, Buffer.from(await b.arrayBuffer()));
+  }
+  const files = got.has(URIS) && /^file:/m.test(got.get(URIS)!.toString()), h = createHash('sha256');
+  for (const [t, b] of got) if (!files || t === URIS) h.update(`${t}:${b.length};`).update(b);
+  const stamp = h.digest('hex'), html = got.get('text/html'), image = got.get('image/png');
+  if (files) return { stamp, text: '', files };
+  return { stamp, text: got.get('text/plain')?.toString('utf8') ?? '', html: html && html.length < 4 << 20 ? html.toString('utf8') : undefined, image: image?.length ? new Uint8Array(image) : undefined, files };
+}
+const putClip = async (v: Record<string, string | Uint8Array>): Promise<void> => {
+  await clipboard.write([new ClipboardItem(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, new Blob([x as Uint8Array<ArrayBuffer>], { type: k })])))]);
+};
+
+/** While a tab is kept alive this computer does not go to sleep, because that would cut the session. The screen can still turn off. */
+const awake = new Set<Peer>();
+let blocker = -1;
+function stayAwake(): void {
+  if (awake.size && blocker < 0) blocker = powerSaveBlocker.start('prevent-app-suspension');
+  else if (!awake.size && blocker >= 0) { powerSaveBlocker.stop(blocker); blocker = -1; }
+}
 
 function wire(): void {
   handle('vault:status', status);
@@ -235,6 +272,14 @@ function wire(): void {
   handle('desk:native', async (_p, id) => {
     const i = find(id);
     const c = resolveCreds(need(), i);
+    if (i.protocol === 'avd') {
+      const ids = avdIds(i.options.url ?? '');
+      if (process.platform !== 'win32') throw new Error('Direct links to the Windows App only work on Windows');
+      if (!ids || !i.username) throw new Error('To open this in the Windows App, save the direct link of the desktop and your account');
+      const q = new URLSearchParams({ workspaceId: ids.workspace, resourceid: ids.resource, username: i.username, version: '0' });
+      await shell.openExternal(`ms-avd:connect?${q.toString()}`);
+      return 'Windows App';
+    }
     if (i.jumpId) throw new Error('The native client cannot use the SSH jump host. Create a tunnel and connect to it instead.');
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'rmp-'));
     const f = path.join(dir, 'connection.rdp');
@@ -243,7 +288,7 @@ function wire(): void {
     if (process.platform === 'win32') { spawn('mstsc.exe', [f], { detached: true, stdio: 'ignore' }).unref(); return 'mstsc'; }
     if (process.platform === 'darwin') { const e = await shell.openPath(f); if (e) throw new Error('Install "Windows App" from the App Store to use the native client.'); return 'Windows App'; }
     for (const bin of ['xfreerdp3', 'xfreerdp']) {
-      const ok = await new Promise<boolean>(res => { const k = spawn(bin, [f, '/dynamic-resolution', '+clipboard', '/sound'], { detached: true, stdio: 'ignore' }); k.once('error', () => res(false)); k.once('spawn', () => { k.unref(); res(true); }); });
+      const ok = await new Promise<boolean>(res => { const k = spawn(bin, [f, '/dynamic-resolution', '+clipboard', ...(i.options.rdpSound === false ? [] : ['/sound']), ...(i.options.drives ?? []).filter(d => !d.path.includes(',')).map((d, n) => `/drive:${driveName(d.path)}${n ? n + 1 : ''},${d.path}`)], { detached: true, stdio: 'ignore' }); k.once('error', () => res(false)); k.once('spawn', () => { k.unref(); res(true); }); });
       if (ok) return bin;
     }
     throw new Error('Install FreeRDP (xfreerdp) to use the native client.');
@@ -260,6 +305,20 @@ function wire(): void {
   handle('fs:write', (_p, sid, side, q, t) => files.write(sid, side, q, t));
   handle('fs:transfer', (_p, sid, dir, src, dest) => files.transfer(sid, dir, src, dest));
   handle('fs:cancel', (_p, id) => files.cancel(id));
+  handle('fs:ping', (_p, sid) => files.ping(sid));
+
+  handle('drive:open', (p, sid, folders) => { need(); return drives.open(p, sid, folders); });
+  handle('drive:stop', (_p, sid, id) => drives.unshare(sid, id));
+  handle('drive:op', (p, sid, q) => drives.op(p, sid, q));
+  handle('drive:close', (_p, sid) => { drives.end(sid); pickup.forget(sid); });
+  handle('save:begin', async (p, where) => {
+    if (where === 'clipboard') return pickup.begin(p, null);
+    // A browser saves without asking, like any download.
+    const dir = p instanceof BrowserPeer ? app.getPath('downloads') : await pickFolder(p);
+    return dir ? pickup.begin(p, dir) : null;
+  });
+  handle('save:write', (p, id, name, data) => pickup.write(p, id, name, data));
+  handle('save:end', (p, id, ok) => pickup.end(p, id, ok));
 
   handle('tunnel:start', (p, id) => { const t = need().tunnels.find(x => x.id === id); if (!t) throw new Error('The tunnel no longer exists'); return tunnels.start(p, t); });
   handle('tunnel:stop', (_p, id) => tunnels.stop(id));
@@ -341,6 +400,8 @@ function wire(): void {
 
   handle('prompt:answer', (_p, id, r) => { prompts.get(id)?.done(r); prompts.delete(id); });
   handle('app:openWindow', (_p, id) => { find(id); void createWindow(id); });
+  handle('app:pickFolder', p => pickFolder(p));
+  handle('app:awake', (p, on) => { if (on) awake.add(p); else awake.delete(p); stayAwake(); });
   handle('app:external', async (_p, u) => { if (/^https?:\/\//i.test(u)) await shell.openExternal(u); });
   handle('app:version', () => app.getVersion());
   handle('app:saveFile', (p, name, data) => saveAs(p, path.basename(name), data));
@@ -370,6 +431,17 @@ function wire(): void {
   });
   handle('clip:read', () => clipboard.readText());
   handle('clip:write', (_p, t) => clipboard.writeText(t));
+  handle('clip:get', async (_p, last) => { const c = await readClip(); return c.stamp === last ? null : c; });
+  handle('clip:put', async (_p, c) => {
+    const v = { ...(c.text ? { 'text/plain': c.text } : {}), ...(c.html ? { 'text/html': c.html } : {}), ...(c.image?.length ? { 'image/png': c.image } : {}) };
+    if (Object.keys(v).length) await putClip(v);
+    return (await readClip()).stamp;
+  });
+  handle('clip:files', async (p, sid) => {
+    const item = (await clipboard.read()).find(i => i.types.includes(URIS));
+    return item ? pickup.offer(p, sid, await (await item.getType(URIS)).text()) : [];
+  });
+  handle('clip:chunk', (p, sid, i, at, size) => pickup.chunk(p, sid, i, at, size));
   // Registers a connection that is not saved, so it can be opened like any other.
   const quick = (text: unknown) => {
     const i = vault.doc ? parseQuick(String(text)) : null;
@@ -384,7 +456,8 @@ const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src
 
 /** Ends everything a window or browser tab had open. */
 function leave(p: Peer): void {
-  terms.closeFor(p); files.closeFor(p);
+  terms.closeFor(p); files.closeFor(p); drives.closeFor(p); pickup.closeFor(p);
+  awake.delete(p); stayAwake();
   for (const [k, x] of prompts) if (x.to === p) { x.done(null); prompts.delete(k); }
 }
 /** Files dropped on a browser, kept only while its tab is open. */
@@ -471,13 +544,48 @@ async function createWindow(solo?: string): Promise<BrowserWindow> {
   wc.on('will-attach-webview', (e, prefs, params) => {
     delete prefs.preload;
     prefs.nodeIntegration = false; prefs.contextIsolation = true; prefs.sandbox = true;
-    if (!/^https?:\/\//i.test(params.src ?? '') || params.partition !== 'persist:web') e.preventDefault();
+    const avd = /^persist:avd-(main|[0-9a-f]{16})$/.test(params.partition ?? '');
+    if (!/^https?:\/\//i.test(params.src ?? '') || (!avd && params.partition !== 'persist:web')) { e.preventDefault(); return; }
+    if (avd) microsoft(session.fromPartition(params.partition!), w);
   });
   await w.loadURL(`app://main/index.html${solo ? `#${encodeURIComponent(solo)}` : ''}`);
   return w;
 }
 
+const MS = /(^|\.)(cloud\.microsoft|microsoft\.com|microsoftonline\.com|microsoftonline\.us|chinacloudapi\.cn|azure\.us|azure\.cn|live\.com)$/i;
+const fromMs = (url: string): boolean => { try { const u = new URL(url); return u.protocol === 'https:' && MS.test(u.hostname); } catch { return false; } };
+const msSessions = new Map<Session, { media?: boolean }>();
+/** The web client of Azure Virtual Desktop needs the clipboard, the full keyboard and, if the person agrees, the microphone and camera. */
+function microsoft(s: Session, w: BrowserWindow): void {
+  if (msSessions.has(s)) return;
+  const mine: { media?: boolean } = {};
+  msSessions.set(s, mine);
+  // Microsoft checks for a supported browser by name. The engine is the same Chromium.
+  s.setUserAgent(s.getUserAgent().replace(/ (?!Mozilla|AppleWebKit|Chrome|Safari)[\w.-]+\/[\w.-]+(?= |$)/g, ''));
+  const free = new Set(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'pointerLock', 'keyboardLock', 'storage-access', 'top-level-storage-access']);
+  s.setPermissionCheckHandler((_wc, perm, origin) => fromMs(origin) && (free.has(perm) || (perm === 'media' && !!mine.media)));
+  s.setPermissionRequestHandler((_wc, perm, cb, d) => {
+    if (!fromMs(d.requestingUrl)) return cb(false);
+    if (perm !== 'media') return cb(free.has(perm));
+    if (mine.media !== undefined) return cb(mine.media);
+    const es = (vault.doc?.settings.lang ?? app.getLocale()).startsWith('es');
+    void dialog.showMessageBox(w, { type: 'question', message: es ? '¿Dejar que el escritorio de Azure use el micrófono o la cámara?' : 'Let the Azure desktop use the microphone or camera?', detail: es ? 'Vale hasta que cierres la aplicación.' : 'This lasts until you close the app.', buttons: es ? ['No permitir', 'Permitir'] : ['Do not allow', 'Allow'], defaultId: 0, cancelId: 0, noLink: true }).then(async r => {
+      mine.media = r.response === 1;
+      if (mine.media && process.platform === 'darwin') for (const k of ['microphone', 'camera'] as const) await systemPreferences.askForMediaAccess(k).catch(() => false);
+      cb(mine.media);
+    });
+  });
+}
 app.on('web-contents-created', (_e, wc) => {
+  if (msSessions.has(wc.session)) {
+    wc.setWindowOpenHandler(({ url }) => {
+      // Signing in uses a small window that talks to the page that opened it. A desktop opens in the same tab.
+      if (url === 'about:blank' || /^https:\/\/login\./i.test(url) && fromMs(url)) return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 700, autoHideMenuBar: true, webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true } } };
+      if (fromMs(url)) void wc.loadURL(url); else if (/^https?:/i.test(url)) void shell.openExternal(url);
+      return { action: 'deny' };
+    });
+    return;
+  }
   if (wc.getType() !== 'webview') return;
   wc.setWindowOpenHandler(({ url }) => { if (/^https?:/i.test(url)) void wc.loadURL(url); return { action: 'deny' }; });
 });
@@ -491,7 +599,7 @@ app.on('before-quit', e => {
   e.preventDefault(); quitting = true;
   // Pending writes finish before leaving.
   web.stop(false);
-  void lock().catch(() => {}).finally(() => app.quit());
+  void lock().catch(() => {}).then(() => pickup.clean()).finally(() => app.quit());
 });
 
 void app.whenReady().then(async () => {

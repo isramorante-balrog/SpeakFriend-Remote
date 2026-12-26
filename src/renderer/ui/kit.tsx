@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { FolderTree, Globe, MonitorSmartphone, Monitor, SquareTerminal, Terminal, Files, HardDriveUpload, ShieldCheck, X, type LucideIcon } from 'lucide-react';
+import { Cloud, FolderTree, Globe, MonitorSmartphone, Monitor, SquareTerminal, Terminal, Files, HardDriveUpload, ShieldCheck, X, type LucideIcon } from 'lucide-react';
 import type { Protocol } from '../../shared/types.ts';
 import { PROTOCOLS } from '../../shared/types.ts';
 import { L } from '../bridge.ts';
 import { closeModal } from '../store.ts';
 
-const ICONS: Record<Protocol, LucideIcon> = { rdp: Monitor, vnc: MonitorSmartphone, ssh: SquareTerminal, telnet: Terminal, local: Terminal, sftp: Files, ftp: HardDriveUpload, ftps: ShieldCheck, web: Globe };
+const ICONS: Record<Protocol, LucideIcon> = { rdp: Monitor, vnc: MonitorSmartphone, ssh: SquareTerminal, telnet: Terminal, local: Terminal, sftp: Files, ftp: HardDriveUpload, ftps: ShieldCheck, web: Globe, avd: Cloud };
 export const ProtoIcon = ({ p, size = 15, color }: { p: Protocol; size?: number; color?: string }) => { const I = ICONS[p]; return <I size={size} strokeWidth={1.9} color={color ?? PROTOCOLS[p].color} aria-label={PROTOCOLS[p].label} />; };
 export { FolderTree };
 

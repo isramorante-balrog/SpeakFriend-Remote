@@ -1,8 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import RFB from '@novnc/novnc';
+import NoVNC from '@novnc/novnc';
 import { call, L } from '../bridge.ts';
 import { ask, confirm, patchTab, type Tab } from '../store.ts';
+import { useKeep } from './keep.tsx';
 import { DesktopBar, SessionCover } from './DesktopBar.tsx';
+
+class RFB extends NoVNC {
+  /** Moves the pointer a pixel and back, also in view only mode, where noVNC sends nothing. */
+  nudge(): void {
+    const { x = 0, y = 0 } = this._mousePos;
+    if (this._rfbConnectionState !== 'connected' || this._mouseButtonMask) return;
+    for (const dx of [x ? -1 : 1, 0]) NoVNC.messages.pointerEvent(this._sock, this._display.absX(x) + dx, this._display.absY(y), 0);
+  }
+}
 
 export function VncView({ tab, focused }: { tab: Tab; focused: boolean }) {
   const box = useRef<HTMLDivElement>(null), rfb = useRef<RFB>(null);
@@ -50,8 +60,10 @@ export function VncView({ tab, focused }: { tab: Tab; focused: boolean }) {
     return () => { off = true; removeEventListener('focus', push); el.removeEventListener('focusin', push); try { r?.disconnect(); } catch { /* gone */ } rfb.current = null; el.replaceChildren(); };
   }, [sid]);
   useEffect(() => { if (rfb.current) apply(rfb.current, scale); }, [scale]);
-  useEffect(() => { if (focused && tab.state === 'open') rfb.current?.focus(); }, [focused, tab.state]);
+  useEffect(() => { if (!focused || tab.state !== 'open') return; const t = setTimeout(() => rfb.current?.focus()); return () => clearTimeout(t); }, [focused, tab.state]);
 
+  // One pixel and back: enough for the other side to see activity without touching anything.
+  useKeep(tab, () => rfb.current?.nudge());
   const key = (k: number, c: string) => { rfb.current?.sendKey(k, c); rfb.current?.focus(); };
   return <div className={`desk vnc ${scale}`}>
     <div className="vnc-host" ref={box} />

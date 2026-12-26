@@ -1,4 +1,4 @@
-export type Protocol = 'rdp' | 'vnc' | 'ssh' | 'telnet' | 'sftp' | 'ftp' | 'ftps' | 'local' | 'web';
+export type Protocol = 'rdp' | 'vnc' | 'ssh' | 'telnet' | 'sftp' | 'ftp' | 'ftps' | 'local' | 'web' | 'avd';
 export type Lang = 'es' | 'en';
 
 export interface ProtoInfo { label: string; port: number; kind: 'desktop' | 'terminal' | 'files' | 'web'; color: string }
@@ -12,6 +12,7 @@ export const PROTOCOLS: Record<Protocol, ProtoInfo> = {
   ftp: { label: 'FTP', port: 21, kind: 'files', color: '#e58f4e' },
   ftps: { label: 'FTPS', port: 21, kind: 'files', color: '#e5708a' },
   web: { label: 'Web', port: 443, kind: 'web', color: '#7f9cf5' },
+  avd: { label: 'Azure', port: 443, kind: 'web', color: '#2aa7f0' },
 };
 
 export type CredMode = 'inherit' | 'own' | 'saved' | 'ask';
@@ -30,6 +31,14 @@ export interface ConnOptions {
   viewOnly?: boolean;
   vncShared?: boolean;
   vncQuality?: number;
+  /** Folders of this computer that the remote desktop sees as drives. */
+  drives?: { path: string; readOnly?: boolean }[];
+  rdpSound?: boolean;
+  /** Send a harmless signal now and then so the session does not lock or close. */
+  keepAwake?: boolean;
+  keepEvery?: number;
+  /** Terminals: a space that deletes itself, or Enter for shells that close by themselves. */
+  keepSend?: 'space' | 'enter';
   // SSH
   startupCommand?: string;
   agentForward?: boolean;
@@ -116,10 +125,11 @@ export interface Settings {
   confirmClose: boolean;
   sshMonitor: boolean;
   checkUpdates: boolean;
+  keepAwake: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = {
   lang: 'es', theme: 'dark', fontSize: 14, termTheme: 'ember', copyOnSelect: true, rightClickPaste: true,
-  confirmMultilinePaste: true, scrollback: 10000, autoLockMinutes: 0, hostKeyPolicy: 'ask', confirmClose: true, sshMonitor: true, checkUpdates: true,
+  confirmMultilinePaste: true, scrollback: 10000, autoLockMinutes: 0, hostKeyPolicy: 'ask', confirmClose: true, sshMonitor: true, checkUpdates: true, keepAwake: false,
 };
 
 export interface Doc {
@@ -162,9 +172,31 @@ export type PromptReq =
 export type PromptRes = null | { trust?: 'once' | 'always'; username?: string; password?: string; answers?: string[] };
 
 /** Open sessions on their way from the app window to the browser or back. */
-export interface Handoff { tabs: { item: Item; as: Protocol }[]; layout: string }
+export interface Handoff { tabs: { item: Item; as: Protocol; keep?: boolean }[]; layout: string }
 export interface UpdateState { status: 'idle' | 'current' | 'available' | 'working'; at?: number; version?: string; notes?: string; url?: string; progress?: number; error?: string; /** This copy cannot replace itself: the person downloads the new one. */ manual?: boolean }
 export interface WebAccess { on: boolean; url: string; background: boolean; browsers: { id: string; name: string; addedAt: number; lastUsed: number; connected: boolean }[] }
+
+/** A folder of this computer announced to a remote desktop. */
+export interface SharedDrive { id: number; name: string; path: string; readOnly: boolean }
+export interface DriveFile { name?: string; dir: boolean; size: number; created: number; accessed: number; written: number; changed: number; attributes?: number; deletePending?: boolean }
+/** One file operation asked by the remote desktop, as the RDP engine hands it over. */
+export type DriveRequest = { id: number; deviceId: number; fileId: number } & (
+  | { op: 'create'; path: string; desiredAccess: number; disposition: number; options: number; attributes: number; shareAccess: number }
+  | { op: 'close' | 'flush' | 'stat' | 'volume' | 'reset' }
+  | { op: 'read'; offset: number; length: number }
+  | { op: 'write'; offset: number; data: Uint8Array }
+  | { op: 'list'; path: string }
+  | { op: 'setBasic'; created: number; accessed: number; written: number; changed: number; attributes: number }
+  | { op: 'setSize'; size: number }
+  | { op: 'setDelete'; delete: boolean }
+  | { op: 'rename'; to: string; replace: boolean }
+  | { op: 'announced'; accepted: boolean; resultCode: number }
+);
+export interface DriveReply { id: number; status: number; fileId?: number; information?: number; data?: Uint8Array; length?: number; stat?: DriveFile; entries?: DriveFile[]; total?: number; free?: number }
+
+/** What is on the clipboard of this computer. The stamp changes when the content does. */
+export interface Clip { stamp: string; text: string; html?: string; image?: Uint8Array; files: boolean }
+export interface ClipFile { name: string; /** Folder inside the copy, with Windows separators. */ path?: string; size: number; lastModified: number; isDirectory?: boolean }
 
 export interface ImportResult { items: Item[]; warnings: string[]; needsPassword?: boolean }
 
@@ -206,6 +238,14 @@ export interface Rpc {
   'fs:write': (sid: string, side: 'local' | 'remote', path: string, text: string) => void;
   'fs:transfer': (sid: string, dir: 'up' | 'down', sources: { path: string; dir: boolean }[], destDir: string) => void;
   'fs:cancel': (transferId: string) => void;
+  'fs:ping': (sid: string) => void;
+  'drive:open': (sid: string, folders: { path: string; readOnly?: boolean }[]) => { drives: SharedDrive[]; missing: string[] };
+  'drive:stop': (sid: string, id: number) => void;
+  'drive:op': (sid: string, q: DriveRequest) => DriveReply;
+  'drive:close': (sid: string) => void;
+  'save:begin': (where: 'folder' | 'clipboard') => string | null;
+  'save:write': (id: string, name: string, data: Uint8Array | null) => void;
+  'save:end': (id: string, ok: boolean) => string;
   'tunnel:start': (id: string) => void;
   'tunnel:stop': (id: string) => void;
   'tunnel:states': () => TunnelState[];
@@ -227,11 +267,17 @@ export interface Rpc {
   'web:off': () => WebAccess;
   'web:revoke': (id: string) => WebAccess;
   'fs:stage': (path: string | undefined, name: string, data: Uint8Array) => string;
+  'app:pickFolder': () => string | null;
+  'app:awake': (on: boolean) => void;
   'app:external': (url: string) => void;
   'app:version': () => string;
   'app:saveFile': (name: string, data: Uint8Array) => string | null;
   'clip:read': () => string;
   'clip:write': (text: string) => void;
+  'clip:get': (last: string) => Clip | null;
+  'clip:put': (c: { text?: string; html?: string; image?: Uint8Array }) => string;
+  'clip:files': (sid: string) => ClipFile[];
+  'clip:chunk': (sid: string, index: number, at: number, size: number) => Uint8Array;
 }
 
 export interface Events {
@@ -249,6 +295,20 @@ export interface Events {
   'update': [s: UpdateState];
 }
 
+/** Microsoft's web client for Azure Virtual Desktop and Windows 365. */
+export const AVD_HOME = 'https://windows.cloud.microsoft/';
+/** The workspace and desktop of a direct link to a web client session. */
+export const avdIds = (url: string): { workspace: string; resource: string } | null => {
+  const m = /\/webclient\/avd\/([0-9a-f-]{36})\/([0-9a-f-]{36})/i.exec(url);
+  return m ? { workspace: m[1]!, resource: m[2]! } : null;
+};
+/** Accounts do not share their sign in, so several companies can be open at once. */
+export const avdPartition = (account: string): string => {
+  let h = 0xcbf29ce484222325n;
+  for (const c of new TextEncoder().encode(account.trim().toLowerCase())) h = BigInt.asUintN(64, (h ^ BigInt(c)) * 0x100000001b3n);
+  return `persist:avd-${account.trim() ? h.toString(16).padStart(16, '0') : 'main'}`;
+};
+
 export const uid = (): string => globalThis.crypto.randomUUID();
 
 export function newItem(p: Partial<Item> = {}): Item {
@@ -265,7 +325,7 @@ export function parseQuick(text: string): Item | null {
   let s = text.trim();
   if (!s) return null;
   if (/^https?:\/\//i.test(s)) {
-    try { const u = new URL(s); return newItem({ protocol: 'web', name: u.host, host: u.hostname, port: Number(u.port) || (u.protocol === 'https:' ? 443 : 80), options: { url: s }, credMode: 'ask' }); } catch { return null; }
+    try { const u = new URL(s); return newItem({ protocol: u.host === new URL(AVD_HOME).host ? 'avd' : 'web', name: u.host, host: u.hostname, port: Number(u.port) || (u.protocol === 'https:' ? 443 : 80), options: { url: s }, credMode: 'ask' }); } catch { return null; }
   }
   let protocol: Protocol | undefined;
   const m = /^(rdp|vnc|ssh|telnet|sftp|ftps|ftp)(?::\/\/|\s+)/i.exec(s);

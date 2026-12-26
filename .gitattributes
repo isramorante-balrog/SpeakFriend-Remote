@@ -1,2 +1,5 @@
 * text=auto eol=lf
 *.png binary
+*.wasm binary
+engine/ironrdp/** linguist-vendored
+engine/ironrdp.patch -text

@@ -10,11 +10,12 @@ import type { HostStats } from '../../shared/types.ts';
 import { bytes, call, explain, isMac, L, on } from '../bridge.ts';
 import { confirm, connect, fail, get, inputs, markActivity, patchTab, reconnect, set, toast, useStore, type Tab } from '../store.ts';
 import { IconBtn } from '../ui/kit.tsx';
+import { KeepButton, useKeep } from './keep.tsx';
 import { THEMES } from './themes.ts';
 
 export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boolean; focused: boolean }) {
   const host = useRef<HTMLDivElement>(null), term = useRef<Terminal>(null), fit = useRef<FitAddon>(null), search = useRef<SearchAddon>(null);
-  const alive = useRef(false), tries = useRef(0), box = useRef<HTMLInputElement>(null);
+  const half = useRef(false), alive = useRef(false), tries = useRef(0), box = useRef<HTMLInputElement>(null);
   const [finding, setFinding] = useState(false), [q, setQ] = useState(''), [log, setLog] = useState<string | null>(null), [stats, setStats] = useState<HostStats | null>(null);
   const st = useStore(s => s.doc?.settings), broadcast = useStore(s => s.broadcast);
   const sid = `${tab.id}#${tab.nonce}`, sidRef = useRef(sid), item = tab.item;
@@ -30,7 +31,7 @@ export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boo
     t.loadAddon(new WebLinksAddon((e, uri) => { if (e.ctrlKey || e.metaKey) call('app:external', uri).catch(fail); }));
     t.open(host.current!);
     term.current = t; fit.current = f; search.current = se;
-    const send = (d: string) => { if (alive.current) call('term:write', sidRef.current, d).catch(() => {}); };
+    const send = (d: string) => { half.current = !/[\r\x03\x04\x15]$/.test(d); if (alive.current) call('term:write', sidRef.current, d).catch(() => {}); };
     inputs.set(tab.id, send);
     t.onData(d => {
       if (!alive.current) { if (d === '\r') reconnect(tab.id); return; }
@@ -92,8 +93,17 @@ export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boo
 
   useEffect(() => { const t = term.current; if (t && st) { t.options.fontSize = st.fontSize; t.options.theme = THEMES[st.termTheme] ?? THEMES.ember; t.options.scrollback = st.scrollback; refit(); } }, [st?.fontSize, st?.termTheme, st?.scrollback]);
   useEffect(() => { if (visible) requestAnimationFrame(refit); }, [visible]);
-  useEffect(() => { if (focused && !get().modals.length) term.current?.focus(); }, [focused]);
+  // After the click that chose the tab, which would take the focus back.
+  useEffect(() => { if (!focused) return; const t = setTimeout(() => { if (!get().modals.length) term.current?.focus(); }); return () => clearTimeout(t); }, [focused]);
 
+  useKeep(tab, () => {
+    // Full screen programs such as vim or top would take the keys as commands. The SSH signal still keeps the connection.
+    if (!alive.current || term.current?.buffer.active.type === 'alternate') return;
+    const enter = item.options.keepSend === 'enter';
+    // Enter would run a command that is still being typed.
+    if (enter && half.current) return;
+    call('term:write', sid, enter ? '\r' : ' \x7f').catch(() => {});
+  });
   const find = (dir: 1 | -1) => { if (q) search.current?.[dir > 0 ? 'findNext' : 'findPrevious'](q, { decorations: { matchOverviewRuler: '#e8843c', activeMatchColorOverviewRuler: '#fff', matchBackground: '#6b4a1e', activeMatchBackground: '#e8843c' } }); };
   return <div className="term" style={{ background: (THEMES[st?.termTheme ?? 'ember'] ?? THEMES.ember)!.background }}>
     <div className="term-host" ref={host} onContextMenu={e => { e.preventDefault(); if (st?.rightClickPaste) void paste(); }} />
@@ -106,6 +116,7 @@ export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boo
       {stats && <div className="stats"><Meter k="CPU" v={stats.cpu} /><Meter k="RAM" v={stats.mem} title={bytes(stats.memTotal)} /><Meter k={L('Disco', 'Disk')} v={stats.disk} /><span>{L('Carga', 'Load')} {stats.load.toFixed(2)}</span><span>{L('Activo', 'Up')} {Math.floor(stats.uptime / 86400)}d {Math.floor(stats.uptime % 86400 / 3600)}h</span></div>}
       <i />
       {broadcast && <button type="button" className="live" onClick={() => set({ broadcast: false })}>{L('Escribiendo en todas', 'Typing in all')}</button>}
+      <KeepButton tab={tab} size={14} />
       <IconBtn label={L('Buscar', 'Search')} onClick={() => setFinding(true)}><Search size={14} /></IconBtn>
       {item.protocol === 'ssh' && <IconBtn label={L('Abrir archivos (SFTP)', 'Open files (SFTP)')} onClick={() => connect(item, 'sftp')}><FolderOpen size={14} /></IconBtn>}
       <IconBtn label={log ? L('Detener el registro', 'Stop logging') : L('Guardar registro de la sesión', 'Log this session')} on={!!log} disabled={tab.state !== 'open'} onClick={() => { term.current?.focus(); call('term:log', sid, !log).then(f => { setLog(f); toast(f ? L(`Registrando en ${f}`, `Logging to ${f}`) : L('Registro detenido', 'Logging stopped')); }, fail); }}><FileText size={14} /></IconBtn>

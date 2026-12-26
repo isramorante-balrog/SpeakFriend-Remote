@@ -175,6 +175,7 @@ export class FtpRemote implements Remote {
       return { path: at, entries };
     });
   }
+  ping() { return this.use('nav', async c => { await c.send('NOOP'); }); }
   mkdir(p: string) { return this.use('nav', async c => { await c.send(`MKD ${this.arg(p)}`); }); }
   rename(a: string, b: string) { return this.use('nav', async c => { await c.rename(this.arg(a), this.arg(b)); }); }
   unlink(p: string) { return this.use('nav', async c => { await c.remove(this.arg(p)); }); }
@@ -249,6 +250,8 @@ export class Files {
   closeAll(): void { for (const k of [...this.map.keys()]) this.close(k); }
 
   list(sid: string, side: 'local' | 'remote', p: string) { return side === 'local' ? listLocal(p) : this.get(sid).remote.list(p); }
+  /** Keeps an idle session open. */
+  async ping(sid: string): Promise<void> { const r = this.get(sid).remote; if (r instanceof FtpRemote) await r.ping(); else await r.home(); }
   async mkdir(sid: string, side: 'local' | 'remote', p: string) { if (side === 'local') await fs.mkdir(p); else await this.get(sid).remote.mkdir(p); }
   async rename(sid: string, side: 'local' | 'remote', a: string, b: string) {
     if (side === 'remote') return this.get(sid).remote.rename(a, b);

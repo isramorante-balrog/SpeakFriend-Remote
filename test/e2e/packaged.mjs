@@ -31,11 +31,18 @@ await step('local terminal (native module)', async () => {
   await page.keyboard.type('echo loc-ok'); await page.keyboard.press('Enter');
   await page.locator('.slot:not([hidden]) .xterm-rows', { hasText: /loc-ok[\s\S]*loc-ok/ }).waitFor();
 });
+const base = { kind: 'connection', parentId: null, order: 0, updatedAt: 0, host: '127.0.0.1', credMode: 'own', username: 'u', domain: '', password: 'p', tags: [], notes: '', favorite: false, options: {} };
 await step('RDP engine loads (WebAssembly)', async () => {
-  const base = { kind: 'connection', parentId: null, order: 0, updatedAt: 0, host: '127.0.0.1', credMode: 'own', username: 'u', domain: '', password: 'p', tags: [], notes: '', favorite: false, options: {} };
   await call(page, 'doc:saveItems', [{ ...base, id: 'r', name: 'Desk', protocol: 'rdp', port: 9 }]);
   await page.locator('.node', { hasText: 'Desk' }).dblclick();
   await page.locator('.slot:not([hidden]) .cover .why', { hasText: 'ECONNREFUSED' }).waitFor();
+});
+await step('serial port driver (native module)', async () => {
+  await call(page, 'serial:list');
+  // Only the driver itself can tell that this port does not exist.
+  await call(page, 'doc:saveItems', [{ ...base, id: 'c', name: 'Consola', protocol: 'serial', host: process.platform === 'win32' ? 'COM250' : '/dev/ttyNONE', port: 0 }]);
+  await page.locator('.node', { hasText: 'Consola' }).dblclick();
+  await page.locator('.slot:not([hidden])', { hasText: /The port \S+ does not exist/ }).waitFor();
 });
 if (errors.length) { console.log('page errors:', errors); process.exitCode = 1; }
 console.log(`version ${await call(page, 'app:version')}`);

@@ -1,4 +1,4 @@
-// The extension for Claude Desktop, Gemini CLI and other MCP clients. It holds no data and no secrets:
+// The extension for Claude Desktop, ChatGPT, GitHub Copilot, Gemini CLI and other MCP clients. It holds no data and no secrets:
 // it passes each request to the app, where the person sees it and decides.
 import { readFile } from 'node:fs/promises';
 import net from 'node:net';

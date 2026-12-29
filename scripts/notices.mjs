@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 const root = new URL('../', import.meta.url).pathname.replace(/^\/(\w:)/, '$1');
 const read = p => JSON.parse(readFileSync(`${root}node_modules/${p}/package.json`, 'utf8'));
 // Bundled by esbuild or Vite, plus the packages copied as they are. The RDP engine is added below. Build tools are left out.
-const start = ['ssh2', 'node-pty', 'ws', 'basic-ftp', 'fast-xml-parser', 'serialport', 'react', 'react-dom', 'lucide-react', '@novnc/novnc', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-search', '@xterm/addon-unicode11', '@xterm/addon-web-links', '@fontsource/ibm-plex-sans', '@fontsource/jetbrains-mono'];
+const start = ['@anthropic-ai/sdk', '@modelcontextprotocol/server', 'zod', 'ssh2', 'node-pty', 'ws', 'basic-ftp', 'fast-xml-parser', 'serialport', 'react', 'react-dom', 'lucide-react', '@novnc/novnc', '@xterm/xterm', '@xterm/addon-fit', '@xterm/addon-search', '@xterm/addon-unicode11', '@xterm/addon-web-links', '@fontsource/ibm-plex-sans', '@fontsource/jetbrains-mono'];
 const all = new Set(), queue = [...start];
 while (queue.length) {
   const p = queue.pop();

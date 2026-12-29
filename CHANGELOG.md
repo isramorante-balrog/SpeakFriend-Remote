@@ -1,5 +1,23 @@
 # Cambios / Changelog
 
+## 1.6.0
+
+**Español**
+- **Pregunta a la IA sobre lo que ves en la sesión.** Viene apagado: lo permites conexión por conexión, y puedes prohibirlo en una carpeta completa. Nada sale hasta que tú lo pides, ves antes el texto exacto y las claves reconocidas van tapadas. Hay tres formas:
+  - **Copiar para tu chat.** Junta lo que muestra la sesión y tu pregunta para pegarlo en Claude, ChatGPT, Gemini o Copilot. Sin costo extra.
+  - **Tu aplicación de escritorio.** Claude Desktop, ChatGPT, GitHub Copilot y Gemini CLI pueden pedir ver una sesión o proponer un comando. Apruebas cada petición en SpeakFriend Remote, y el comando se escribe sin pulsar Enter.
+  - **Panel dentro de la aplicación**, con tu clave de API de Claude, OpenAI o Gemini, o con un modelo en tu equipo (Ollama, LM Studio). Muestra el costo estimado antes de enviar y respeta un tope mensual.
+- **Conversaciones y proyectos.** Continúa la anterior o empieza otra. Un proyecto reúne conexiones con sus notas y fuentes, y nunca se mezcla con otro. Todo se guarda cifrado en la bóveda.
+- En las capturas puedes tapar partes antes de enviarlas.
+
+**English**
+- **Ask the AI about what the session shows.** It is off at first: you allow it connection by connection, and can forbid it for a whole folder. Nothing leaves until you ask for it, you see the exact text first and recognised secrets are hidden. There are three ways:
+  - **Copy for your chat.** Joins what the session shows and your question, to paste in Claude, ChatGPT, Gemini or Copilot. At no extra cost.
+  - **Your desktop app.** Claude Desktop, ChatGPT, GitHub Copilot and Gemini CLI can ask to see a session or suggest a command. You approve each request in SpeakFriend Remote, and the command is typed without pressing Enter.
+  - **A panel inside the app**, with your Claude, OpenAI or Gemini API key, or with a model on your computer (Ollama, LM Studio). It shows the estimated cost before sending and keeps to a monthly cap.
+- **Conversations and projects.** Continue the last one or start another. A project joins connections with their notes and sources, and never mixes with another. Everything is kept encrypted in the vault.
+- You can cover parts of a screenshot before sending it.
+
 ## 1.5.0
 
 **Español**

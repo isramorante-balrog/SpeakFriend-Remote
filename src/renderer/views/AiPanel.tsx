@@ -6,8 +6,10 @@ import { act, attachAi, draft, eyes, fail, get, NO_DRAFT, open, set, setDoc, toa
 import { Dialog, IconBtn } from '../ui/kit.tsx';
 import { fromCanvas } from './look.tsx';
 
-export const PROVIDERS: AiProvider[] = ['claude', 'gemini', 'local'];
-export const aiName = (p: AiProvider): string => p === 'local' ? L('Modelo local', 'Local model') : p === 'claude' ? 'Claude' : 'Gemini';
+export const PROVIDERS: AiProvider[] = ['claude', 'openai', 'gemini', 'local'];
+/** Chats the person may already use. They open empty: what was copied is pasted by hand. */
+const CHATS: [string, string][] = [['Claude', 'https://claude.ai/new'], ['ChatGPT', 'https://chatgpt.com/'], ['Gemini', 'https://gemini.google.com/app'], ['Copilot', 'https://copilot.microsoft.com/']];
+export const aiName = (p: AiProvider): string => p === 'local' ? L('Modelo local', 'Local model') : p === 'claude' ? 'Claude' : p === 'openai' ? 'ChatGPT' : 'Gemini';
 export const usd = (n: number | undefined): string => n === undefined ? L('costo desconocido', 'unknown cost') : n === 0 ? L('sin costo', 'no cost') : n < 0.0001 ? '< US$0.0001' : `US$${n.toFixed(n < 0.1 ? 4 : 2)}`;
 const amount = (n: number): string => n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10000 ? 1 : 0)}k`;
 /** From here on each question of the conversation is worth a warning. */
@@ -91,7 +93,7 @@ function Talk({ item, tab, name }: { item: string; tab: string; name: string }) 
       {way !== 'copy' && place.chats.length > 0 && chosen !== undefined && <select aria-label={L('Conversación', 'Conversation')} disabled={!!d.run} value={chosen ?? ''} onChange={e => up({ chat: e.target.value || null, error: undefined })}><option value="">{L('Conversación nueva', 'New conversation')}</option>{place.chats.map(c => <option key={c.id} value={c.id}>{c.title}</option>)}</select>}</div>
     <div className="talk">
       {way !== 'copy' && chosen === undefined && <Choose chats={place.chats} pick={c => up({ chat: c })} />}
-      {way === 'copy' && !d.attach.length && !d.image && <div className="tip"><ClipboardCopy size={20} /><p>{L('Agrega lo que ves en la sesión, escribe tu pregunta y cópialo. Después lo pegas en el chat de Claude o Gemini que ya usas, sin costo extra.', 'Add what you see in the session, write your question and copy it. Then paste it in the Claude or Gemini chat you already use, at no extra cost.')}</p></div>}
+      {way === 'copy' && !d.attach.length && !d.image && <div className="tip"><ClipboardCopy size={20} /><p>{L('Agrega lo que ves en la sesión, escribe tu pregunta y cópialo. Después lo pegas en el chat que ya usas, como Claude, ChatGPT, Gemini o Copilot, sin costo extra.', 'Add what you see in the session, write your question and copy it. Then paste it in the chat you already use, such as Claude, ChatGPT, Gemini or Copilot, at no extra cost.')}</p></div>}
       {way !== 'copy' && chat && <>{chat.summary && <details className="msg sum"><summary>{L('Resumen de lo anterior', 'Summary of the earlier part')}</summary><p>{chat.summary}</p></details>}{chat.messages.map((m, i) => <Message key={i} m={m} insert={insert} />)}</>}
       {d.asked && <div className="msg user"><p>{d.asked}</p></div>}
       {d.run && <div className="msg" aria-live="polite">{d.live ? <Rich text={d.live} /> : <p className="wait"><LoaderCircle size={14} className="spin" />{L('Pensando', 'Thinking')}</p>}</div>}
@@ -110,6 +112,7 @@ function Talk({ item, tab, name }: { item: string; tab: string; name: string }) 
         {way === 'copy' ? <>{d.image && <button type="button" onClick={copyImage}><Picture size={14} />{L('Copiar captura', 'Copy screenshot')}</button>}<button type="button" className="primary" disabled={!d.attach.length && !d.question.trim()} onClick={copy}><ClipboardCopy size={14} />{L('Copiar', 'Copy')}</button></>
           : d.run ? <button type="button" onClick={() => { call('ai:stop', d.run!).catch(fail); }}>{L('Detener', 'Stop')}</button> : <button className="primary" disabled={!d.question.trim() || !pre}>{L('Enviar', 'Send')}</button>}</div>
       {why && <p className="err">{why}</p>}
+      {way === 'copy' && <p className="hint chats">{L('Abrir', 'Open')}: {CHATS.map(([n, u]) => <button type="button" key={n} className="link" onClick={() => { call('app:external', u).catch(fail); }}>{n}</button>)}</p>}
       {pre && <p className="hint">{L('Va a', 'Goes to')} <b>{pre.to}</b> · {pre.model} · {L('unos', 'about')} {amount(total)} tokens · {usd(pre.usd)} <button type="button" className="link" onClick={() => setAll(true)}><Eye size={12} /> {L('Ver todo lo que sale', 'See everything that leaves')}</button>
         {pre.before && <span className="warnline">{L(`Lo anterior se habló con ${aiName(pre.before)} y ahora también irá aquí.`, `The earlier part was with ${aiName(pre.before)} and will now go here too.`)}</span>}
         {pre.summary && <span className="warnline">{L('Primero se resumirá la parte antigua, para que cueste menos.', 'The old part will be summarised first, so it costs less.')}</span>}

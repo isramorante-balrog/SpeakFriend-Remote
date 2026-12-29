@@ -171,7 +171,7 @@ export interface Tunnel {
 
 export interface KnownHost { fingerprint: string; kind: 'ssh' | 'tls'; addedAt: number }
 
-export type AiProvider = 'claude' | 'gemini' | 'local';
+export type AiProvider = 'claude' | 'openai' | 'gemini' | 'local';
 export interface AiConfig {
   provider: AiProvider;
   models: Record<AiProvider, string>;
@@ -237,7 +237,7 @@ export const DEFAULT_SETTINGS: Settings = {
   confirmMultilinePaste: true, scrollback: 10000, autoLockMinutes: 0, hostKeyPolicy: 'ask', confirmClose: true, sshMonitor: true, checkUpdates: true, keepAwake: false, recordAll: false, recordDays: 0,
 };
 
-export const DEFAULT_AI: AiConfig = { provider: 'claude', models: { claude: 'claude-haiku-5-5', gemini: 'gemini-3.5-flash-lite', local: '' }, keys: {}, localUrl: 'http://127.0.0.1:11434/v1', terminal: false, cap: 5, spent: { month: '', usd: 0 }, at: 0 };
+export const DEFAULT_AI: AiConfig = { provider: 'claude', models: { claude: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gemini-3.5-flash-lite', local: '' }, keys: {}, localUrl: 'http://127.0.0.1:11434/v1', terminal: false, cap: 5, spent: { month: '', usd: 0 }, at: 0 };
 
 export interface Doc {
   items: Item[];

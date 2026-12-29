@@ -15,6 +15,7 @@ All your remote connections in one window. Free, open source, no session limits.
 - **Organization:** folders with inherited credentials, tags, favorites, history, `Ctrl+Shift+K` search, snippets with `{{variables}}`
 - **Passwords:** kept in the vault, or read when you connect from 1Password, Bitwarden, KeePassXC, pass or a command of yours
 - **Automation:** commands before connecting and when the session ends, one command on many servers at once, bulk changes
+- **AI:** ask about what you see: copy for your chat, your Claude, ChatGPT or GitHub Copilot app, or a panel with your key. Off until you allow it in each connection
 - **Records:** recording of terminals and desktops with a player, and activity with durations that exports to CSV
 - **Teams:** encrypted shared lists in a common folder, with permission to edit or only use
 - **Imports:** mRemoteNG, RDCMan, `.rdp`, PuTTY, MobaXterm, OpenSSH config and CSV
@@ -40,6 +41,16 @@ Open **Shared lists**, create one and save the file in a folder everyone can ope
 
 Whoever can only use the list does not see the passwords in the app, but their computer needs them to connect, so a skilled person could get them out. When you remove someone, also change the passwords they had. More in [SECURITY.md](SECURITY.md).
 
+## Ask the AI
+
+Press the sparkles icon in a session and allow the AI in that connection. With computers of clients, make sure they accept it first; to forbid it in a folder, edit the folder.
+
+- **Copy** what the session shows and your question, and paste them in Claude, ChatGPT, Gemini or Copilot. No extra cost.
+- **From Claude Desktop, ChatGPT, GitHub Copilot or Gemini CLI**, turned on in *Settings*, *Artificial intelligence*. They ask, and you approve each request in SpeakFriend Remote.
+- **In the panel**, with an API key of Claude, OpenAI or Gemini, paid by use with an estimate and a monthly cap, or with a local model (Ollama, LM Studio).
+
+The AI never runs anything: it suggests, and you press Enter. The app hides the secrets it recognises, but no filter recognises them all, so check the text before you send it.
+
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
 ## Install
@@ -55,6 +66,8 @@ Get the file for your system from [Releases](https://github.com/isramorante-balr
 - 1Password and Bitwarden are read with their `op` and `bw` tools, installed separately. They still need a test with real accounts.
 - Desktop recordings have no sound. Azure tabs and web consoles cannot be recorded yet.
 - Activity is kept in the vault of each person; there is no central audit for teams.
+- The AI was tested with simulated services, and with the official Codex, GitHub Copilot, Gemini and Claude Code programs only up to registering the extension. It still needs a test with real accounts.
+- The Copilot app from Microsoft cannot connect to programs on your computer, so use *Copy* with it.
 - Using every monitor works in the app, not in the browser.
 
 From 1.2.0 the app updates itself when you approve it: *Update* appears in the top bar. The `.zip` copy only tells you, and Ubuntu and Debian ask for the administrator password. On macOS the system may ask again for permission to use the keychain after an update.

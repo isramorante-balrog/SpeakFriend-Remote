@@ -31,6 +31,7 @@ test('prices, with the discount for what was cached', () => {
   expect(price('claude', 'claude-haiku-5-5', 6000, 1000)).toBeCloseTo(0.0011, 6);
   expect(price('claude', 'claude-opus-5-6', 10000, 0, 9000)).toBeCloseTo(0.0058, 6);
   expect(price('claude', 'claude-haiku-5-5', 200000, 0)).toBeCloseTo(0.1, 6);
+  expect(price('openai', 'gpt-6-luna', 6000, 1000)).toBeCloseTo(0.0011, 6); expect(price('openai', 'gpt-6-luna', 300000, 1000)).toBeCloseTo(0.06075, 6); expect(price('openai', 'gpt-6.2-sol', 10000, 0, 8000, 1000)).toBeCloseTo(0.0053, 6);
   expect(price('local', 'x', 1e6, 1e6)).toBe(0); expect(price('gemini', 'gemini-9', 1, 1)).toBeUndefined();
 });
 
@@ -41,28 +42,29 @@ beforeEach(async () => {
   srv = await aiServer(); doc = emptyDoc(); logs = []; got = '';
   const c = (id: string, parentId: string | null, ai = true) => newItem({ id, parentId, name: id, protocol: 'ssh', updatedAt: 1, options: ai ? { ai } : {} });
   doc.items = [newItem({ id: 'A', kind: 'folder', name: 'Cliente A' }), newItem({ id: 'B', kind: 'folder', name: 'Cliente B' }), c('a', 'A'), c('a2', 'A'), c('b', 'B'), c('no', 'B', false)];
-  doc.items[2]!.password = 'Zapato-Azul'; doc.ai.keys = { claude: 'sk-ant-xxxxxxxxxxxxxxxxxxxx', gemini: 'AIza-clave' }; doc.ai.models.local = 'llama'; doc.ai.localUrl = `${srv.url}/local`;
+  doc.items[2]!.password = 'Zapato-Azul'; doc.ai.keys = { claude: 'sk-ant-xxxxxxxxxxxxxxxxxxxx', openai: 'sk-proj-clave', gemini: 'AIza-clave' }; doc.ai.models.local = 'llama'; doc.ai.localUrl = `${srv.url}/local`;
   a = new Assistant({ doc: () => doc, find: id => { const i = doc.items.find(x => x.id === id); if (!i) throw new Error('gone'); return i; }, commit: () => Promise.resolve(), fetch: fetch as Fetch, log: e => logs.push(e), home: srv.url });
 });
 afterEach(() => srv.close());
 const last = () => srv.seen.at(-1)!;
 
-test.each<AiProvider>(['claude', 'gemini', 'local'])('%s answers as it writes, and the conversation goes on', async provider => {
+test.each<AiProvider>(['claude', 'openai', 'gemini', 'local'])('%s answers as it writes, and the conversation goes on', async provider => {
   const c = await a.ask(peer, 'r1', q({ provider, image: new Uint8Array([1, 2, 3]) }));
   expect(got).toBe('Revisa el disco:\n\n```bash\ndf -h\n```\nñ fin');
   expect(c.messages.map(m => m.role)).toEqual(['user', 'assistant']); expect(c.messages[1]).toMatchObject({ text: got, in: 150, out: 20, provider });
   const sent = JSON.stringify(last().body);
   expect(sent).toContain('AQID'); expect(sent).toContain('disco lleno'); expect(sent).not.toMatch(/hola123|Zapato/);
   if (provider === 'claude') { expect(last().headers.authorization).toBe('Bearer sk-ant-xxxxxxxxxxxxxxxxxxxx'); expect(last().body).toMatchObject({ model: 'claude-haiku-5-5', cache_control: { type: 'ephemeral' } }); expect(last().body.fallbacks).toBeUndefined(); }
+  if (provider === 'openai') { expect(last().url).toBe('/openai/v1/responses'); expect(last().headers.authorization).toBe('Bearer sk-proj-clave'); expect(last().body).toMatchObject({ model: 'gpt-6-luna', store: false }); }
   if (provider === 'gemini') { expect(last().url).toBe('/gemini/v1beta/models/gemini-3.5-flash-lite:streamGenerateContent?alt=sse'); expect(last().headers['x-goog-api-key']).toBe('AIza-clave'); expect(last().body.store).toBe(false); }
   // The picture is remembered while the app is open, and never saved.
   expect(JSON.stringify(doc)).not.toContain('AQID');
   await a.ask(peer, 'r2', q({ provider, chatId: c.id, question: 'y ahora', attach: [] }));
-  expect((last().body.messages ?? last().body.contents)!.length).toBe(provider === 'local' ? 4 : 3); expect(JSON.stringify(last().body)).toContain('AQID');
+  expect((last().body.messages ?? last().body.contents ?? last().body.input)!.length).toBe(provider === 'local' ? 4 : 3); expect(JSON.stringify(last().body)).toContain('AQID');
   a.closeAll();
   expect(a.preview(q({ provider, chatId: c.id })).images).toBe(0);
   expect(doc.chats).toHaveLength(1); expect(logs.every(l => l.ok)).toBe(true);
-  expect((await a.models(provider)).map(m => m.id)).toEqual([{ claude: 'claude-haiku-5-5', gemini: 'gemini-3.5-flash-lite', local: 'llama' }[provider]]);
+  expect((await a.models(provider)).map(m => m.id)).toEqual([{ claude: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gemini-3.5-flash-lite', local: 'llama' }[provider]]);
 });
 
 test('nothing leaves without permission, and a ban on a folder wins', async () => {
@@ -125,7 +127,7 @@ test('errors of the service are explained, and what was asked is not saved', asy
 test('the interface gets no keys, conversations or source texts, and two computers keep both sides', () => {
   a.saveProject({ id: 'p', updatedAt: 0, name: 'A', notes: '', sources: [{ id: 's', name: 's', text: 'TEXTO-LARGO', size: 0, on: true }], items: [] });
   doc.chats.push({ id: 'c', createdAt: 1, updatedAt: 1, scope: 'item:a', title: 'T-SECRETO', messages: [] });
-  const r = redact(doc); expect(JSON.stringify(r)).not.toMatch(/sk-ant|AIza|TEXTO-LARGO|T-SECRETO|Zapato/); expect(r.ai.has).toEqual({ claude: true, gemini: true });
+  const r = redact(doc); expect(JSON.stringify(r)).not.toMatch(/sk-ant|AIza|TEXTO-LARGO|T-SECRETO|Zapato/); expect(r.ai.has).toEqual({ claude: true, openai: true, gemini: true });
   const other = emptyDoc(); other.ai = { ...other.ai, keys: { gemini: 'otra' }, at: 5, spent: { month: '2026-12', usd: 2 } }; doc.ai.spent = { month: '2026-12', usd: 3 }; other.chats.push({ id: 'd', createdAt: 1, updatedAt: 1, scope: 'item:a', title: '', messages: [] });
   const m = mergeDocs(doc, other); expect(m.chats.map(c => c.id).sort()).toEqual(['c', 'd']); expect(m.ai.keys).toEqual({ gemini: 'otra' }); expect(m.ai.spent.usd).toBe(3);
 });

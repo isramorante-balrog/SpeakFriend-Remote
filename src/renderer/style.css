@@ -90,3 +90,4 @@ fieldset{border:0;padding:0;margin:0;min-width:0}fieldset:disabled{opacity:.62}p
 .tip{padding:22px 18px;display:flex;flex-direction:column;gap:10px;color:var(--dim);line-height:1.5}.tip h3{color:var(--text)}.tip button{align-self:flex-start}.choose{display:flex;flex-direction:column;gap:8px}.choose .card{white-space:normal}.notes.whole{max-height:none;flex:1;min-height:0}
 .pick{flex:none;border:1px solid var(--line);border-radius:8px;padding:6px 10px;max-height:240px;overflow:auto}.pick label{display:flex;align-items:center;gap:8px;height:26px}.pick span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .share{padding:0;overflow:hidden;align-self:center;max-width:100%}.share img{display:block;max-width:100%;max-height:46vh}.link{display:flex;flex-direction:column;gap:10px;border-top:1px solid var(--line);padding-top:16px}.link .row input{flex:1;font-size:11px}
+.chats{display:flex;gap:10px;flex-wrap:wrap}

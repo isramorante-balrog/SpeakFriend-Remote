@@ -25,6 +25,11 @@ jobs:
       - name: Check the packaged program
         shell: bash
         run: ${{ inputs.run }} node test/e2e/packaged.mjs "${{ inputs.exe }}"
+      - name: Check the AI and the extension, also with the packaged program
+        shell: bash
+        run: |
+          ${{ inputs.run }} npm run test:ai
+          RMP_APP="$PWD/${{ inputs.exe }}" ${{ inputs.run }} node test/e2e/link.mjs
       # Builds an older version and lets it update itself to this one, as a person would.
       - name: Check the automatic update (Linux)
         if: runner.os == 'Linux'

@@ -20,7 +20,7 @@ export function OpenTabs(): null {
 /** Claude Desktop, or another app of this computer, wants to see a session or type in it. Nothing goes without a yes here. */
 export function LinkDialog({ req, done }: { req: Extract<PromptReq, { type: 'aiRead' | 'aiWrite' }>; done: (r: PromptRes) => void }) {
   const [text, setText] = useState<string>(), [image, setImage] = useState<AiImage>(), [masked, setMasked] = useState(0), [err, setErr] = useState(''), [cover, setCover] = useState(false), [typing, setTyping] = useState(false), once = useRef(false), refuse = useRef<HTMLButtonElement>(null);
-  const who = req.who === 'claude-ai' ? 'Claude Desktop' : req.who || L('Otra aplicación', 'Another app'), read = req.type === 'aiRead';
+  const who = req.who === 'claude-ai' ? 'Claude Desktop' : /^codex/i.test(req.who) ? 'ChatGPT / Codex' : req.who || L('Otra aplicación', 'Another app'), read = req.type === 'aiRead';
   useEffect(() => {
     if (!read || once.current) return;
     once.current = true;
@@ -56,12 +56,13 @@ export function LinkDialog({ req, done }: { req: Extract<PromptReq, { type: 'aiR
 export function LinkSettings() {
   const [on, setOn] = useState(false), [program, setProgram] = useState('');
   useEffect(() => { call('ai:link').then(l => { setProgram(l.program); setOn(l.on); }, fail); }, []);
-  const quoted = `"${program}"`, lines: [string, string][] = [['Gemini CLI', `gemini mcp add -s user speakfriend node ${quoted}`], ['Claude Code', `claude mcp add --scope user speakfriend -- node ${quoted}`]];
+  const quoted = `"${program}"`, lines: [string, string][] = [[L('ChatGPT y otras: comando', 'ChatGPT and others: command'), `node ${quoted}`], ['Codex CLI', `codex mcp add speakfriend -- node ${quoted}`], ['GitHub Copilot CLI', `copilot mcp add speakfriend -- node ${quoted}`], ['Gemini CLI', `gemini mcp add -s user speakfriend node ${quoted}`], ['Claude Code', `claude mcp add --scope user speakfriend -- node ${quoted}`]];
   return <fieldset className="link"><h3>{L('Claude Desktop y otras aplicaciones', 'Claude Desktop and other apps')}</h3>
-    <p className="hint">{L('Con tu suscripción de Claude, sin clave de API. Claude puede pedir ver una sesión permitida o proponer un comando, y tú apruebas cada vez en esta ventana.', 'With your Claude subscription, without an API key. Claude can ask to see an allowed session or suggest a command, and you approve each time in this window.')}</p>
+    <p className="hint">{L('Con tu suscripción de Claude o ChatGPT, sin clave de API. La IA puede pedir ver una sesión permitida o proponer un comando, y tú apruebas cada vez en esta ventana.', 'With your Claude or ChatGPT subscription, without an API key. The AI can ask to see an allowed session or suggest a command, and you approve each time in this window.')}</p>
     <Check label={L('Dejar que otras aplicaciones de este equipo lo pidan', 'Let other apps on this computer ask')} value={on} onChange={v => { call('ai:link', v).then(l => setOn(l.on), fail); }} />
     {on && <><div className="row"><button type="button" onClick={act(async () => { if (await call('ai:bundle')) toast(L('Extensión guardada', 'Extension saved')); })}>{L('Guardar extensión para Claude Desktop', 'Save extension for Claude Desktop')}</button></div>
-      <p className="hint">{L('En Claude Desktop abre Ajustes, Extensiones, y arrastra ahí el archivo. Para otras, copia el comando en una terminal de este equipo con Node.js 20 o posterior.', 'In Claude Desktop open Settings, Extensions, and drag the file there. For others, copy the command into a terminal of this computer with Node.js 20 or later.')}</p>
+      <p className="hint">{L('En Claude Desktop abre Ajustes, Extensiones, y arrastra ahí el archivo.', 'In Claude Desktop open Settings, Extensions, and drag the file there.')}</p>
+      <p className="hint">{L('Las demás necesitan Node.js 20 o posterior. En la aplicación de ChatGPT abre Settings, MCP servers, Add server, elige STDIO y pega el primer comando. En VS Code con GitHub Copilot usa "MCP: Add Server". La aplicación Copilot de Microsoft no admite programas de este equipo: usa Copiar en el panel.', 'The others need Node.js 20 or later. In the ChatGPT app open Settings, MCP servers, Add server, choose STDIO and paste the first command. In VS Code with GitHub Copilot use "MCP: Add Server". The Copilot app from Microsoft does not take programs of this computer: use Copy in the panel.')}</p>
       {lines.map(([n, c]) => <Field key={n} label={n} wide><div className="row"><input readOnly className="mono" value={c} onFocus={e => e.target.select()} /><button type="button" onClick={act(async () => { await call('clip:write', c); toast(L('Copiado', 'Copied')); })}>{L('Copiar', 'Copy')}</button></div></Field>)}</>}
   </fieldset>;
 }

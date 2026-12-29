@@ -2,12 +2,13 @@
 import { chromium } from 'playwright-core';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { call, createVault, launch, step } from './driver.mjs';
 import { ssh } from './server.mjs';
 
-const { app, page, errors } = await launch();
+const { app, page, errors, profile } = await launch();
 page.setDefaultTimeout(20000);
 const X = (p, a) => p.locator(`[aria-label="${a}"]`).first();
 await createVault(page);
@@ -86,6 +87,19 @@ await step('record and play, activity and shared lists', async () => {
   await b.locator('.dialog .primary').click(); await b.locator('h3', { hasText: 'People' }).waitFor();
   await b.keyboard.press('Escape'); await b.keyboard.press('Escape');
   await b.locator('.node', { hasText: 'Infra' }).waitFor();
+});
+await step('the AI panel and other apps, from the browser', async () => {
+  const item = (await call(page, 'doc:get')).items.find(i => i.name === 'Shell');
+  await call(page, 'doc:saveItems', [{ ...item, options: { ...item.options, ai: true } }]);
+  await b.locator('.tab', { hasText: 'Shell' }).click(); await X(b, 'Ask the AI').click();
+  const panel = b.locator('.ai'); await panel.locator('.att textarea').waitFor(); await panel.getByLabel('Question').fill('From the browser'); await panel.locator('.ask .primary').click();
+  await b.locator('.toasts', { hasText: 'Copied' }).waitFor(); if (!(await app.evaluate(({ clipboard }) => clipboard.readText())).includes('From the browser')) throw new Error('not copied');
+  await call(page, 'ai:link', true); const l = JSON.parse(readFileSync(path.join(profile, 'ai-link.json'), 'utf8'));
+  const send = q => new Promise((ok, no) => { const s = net.connect(l.at); let t = ''; s.on('connect', () => s.write(`${JSON.stringify({ ...q, token: l.token, who: 'test' })}\n`)).on('data', d => { t += d; }).on('close', () => ok(JSON.parse(t))).on('error', no); });
+  const id = JSON.parse((await send({ do: 'list' })).text).sessions[0].id, p = send({ do: 'read', session: id });
+  await b.locator('.dialog textarea').waitFor(); await b.locator('.dialog footer .primary').click();
+  if (!/<session name="Shell">/.test((await p).text)) throw new Error('not shared');
+  await call(page, 'ai:link', false);
 });
 await step('import and download a backup', async () => {
   const f = path.join(mkdtempSync(path.join(os.tmpdir(), 'rmp-b-')), 'c.csv'); writeFileSync(f, 'name,host,protocol\nImportado,10.0.0.1,rdp\n');

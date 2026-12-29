@@ -8,7 +8,7 @@ export const tokens = (s: string): number => Math.ceil(s.length / 3.6);
 const PICTURE = 1600, ANSWER = 900;
 const LIMIT = { question: 20000, attach: 60000, source: 200000, sources: 1000000, notes: 20000, image: 5 << 20 };
 /** From this size the old part of a conversation is summarised, and these last messages stay as they are. */
-const LONG: Record<AiProvider, number> = { claude: 48000, gemini: 48000, local: 14000 }, KEEP = 4;
+const LONG: Record<AiProvider, number> = { claude: 48000, openai: 48000, gemini: 48000, local: 14000 }, KEEP = 4;
 
 const RULES = `You help a person who manages remote computers with the SpeakFriend Remote app. Answer in the language of the person, clearly and briefly.
 You cannot see or touch the remote computer: you only know what the person chose to send. If something is missing, say what to look at.

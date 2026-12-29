@@ -6,13 +6,14 @@ export interface Turn { role: 'user' | 'assistant'; text: string; image?: { type
 export interface Target { provider: AiProvider; key: string; url: string; model: string }
 export interface Answer { text: string; model: string; in?: number; out?: number; /** Of the input, what came from the cache of the provider and what was written there. */ read?: number; wrote?: number; end?: 'length' | 'refused' }
 
-export const HOME: Record<'claude' | 'gemini', string> = { claude: 'https://api.anthropic.com', gemini: 'https://generativelanguage.googleapis.com' };
+export const HOME: Record<'claude' | 'openai' | 'gemini', string> = { claude: 'https://api.anthropic.com', openai: 'https://api.openai.com', gemini: 'https://generativelanguage.googleapis.com' };
 const MAX_OUT = 16000;
 
 /** Dollars per million tokens: input, output, cached input. Published prices, checked in December 2026. */
 const PRICES: [RegExp, number, number, number][] = [
   [/^claude-haiku-5-5/, 0.1, 0.5, 0.01], [/^claude-haiku-4-5/, 1, 5, 0.1], [/^claude-sonnet-5-[56]/, 2, 10, 0.1], [/^claude-sonnet-5(?!-\d)/, 2, 10, 0.2], [/^claude-sonnet-4-6/, 3, 15, 0.3],
   [/^claude-opus-5-[56]/, 4, 20, 0.2], [/^claude-opus-(?:5(?!-\d)|4-[678])/, 5, 25, 0.5], [/^claude-fable-5-2/, 8, 40, 0.2], [/^claude-fable-5/, 10, 50, 1],
+  [/^gpt-6-luna/, 0.1, 0.5, 0.01], [/^gpt-5\.6-luna/, 0.2, 1.2, 0.02], [/^gpt-6\.1-terra/, 1, 5, 0.05], [/^gpt-6\.[12]-sol/, 2, 10, 0.1], [/^gpt-6-sol/, 2, 10, 0.2], [/^gpt-6\.[23]-astra/, 8, 40, 0.4], [/^gpt-6-astra/, 10, 50, 1],
   [/^gemini-3\.5-flash-lite/, 0.3, 2.5, 0.3], [/^gemini-3\.[68]-flash(?!-)/, 1.5, 7.5, 1.5], [/^gemini-3\.5-flash(?!-)/, 1.5, 9, 0.15], [/^gemini-3\.1-flash-lite/, 0.25, 1.5, 0.025],
 ];
 /** What a request costs, when the price is known. A model on this computer costs nothing. */
@@ -20,8 +21,8 @@ export function price(provider: AiProvider, model: string, input: number, output
   if (provider === 'local') return 0;
   const p = PRICES.find(([re]) => re.test(model));
   if (!p) return undefined;
-  const long = /^claude-haiku-5-5/.test(model) && input > 100000 ? 5 : 1;
-  return ((input - read) * p[1] + wrote * p[1] * (provider === 'claude' ? 0.25 : 0) + read * p[3] + output * p[2]) * long / 1e6;
+  const long = /^claude-haiku-5-5/.test(model) && input > 100000 ? 5 : 1, big = provider === 'openai' && input > 272000;
+  return ((input - read) * p[1] + wrote * p[1] * (provider === 'claude' || provider === 'openai' ? 0.25 : 0) + read * p[3]) * (big ? 2 : long) / 1e6 + output * p[2] * (big ? 1.5 : long) / 1e6;
 }
 
 /** Plain http is only for this computer and private networks: elsewhere anyone on the way could read it. */
@@ -129,6 +130,34 @@ async function askGemini(t: Target, system: string, turns: Turn[], f: Fetch, sig
   return a;
 }
 
+interface OpenAiReply { model?: string; error?: { message?: string } | null; incomplete_details?: { reason?: string } | null; usage?: { input_tokens?: number; output_tokens?: number; input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } } | null }
+interface OpenAiEvent { type?: string; delta?: string; message?: string; response?: OpenAiReply }
+async function askOpenAi(t: Target, system: string, turns: Turn[], f: Fetch, signal: AbortSignal, on: (s: string) => void): Promise<Answer> {
+  const r = await send(f, `${t.url}/v1/responses`, {
+    method: 'POST', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${t.key}` },
+    // Without "store: false" OpenAI keeps the conversation in the account.
+    body: JSON.stringify({
+      model: t.model, stream: true, store: false, max_output_tokens: MAX_OUT, instructions: system,
+      input: turns.map(m => ({ role: m.role, content: m.role === 'assistant' ? [{ type: 'output_text', text: m.text }] : [...(m.image ? [{ type: 'input_image', detail: 'auto', image_url: `data:${m.image.type};base64,${base64(m.image.data)}` }] : []), { type: 'input_text', text: m.text }] })),
+    }),
+  });
+  const a: Answer = { text: '', model: t.model };
+  let whole = false;
+  for await (const x of events(r.body!)) {
+    const c = x as OpenAiEvent, d = c.response;
+    if (c.type === 'error' || c.type === 'response.failed') throw failed(500, c.message ?? d?.error?.message ?? '');
+    if (c.delta && (c.type === 'response.output_text.delta' || c.type === 'response.refusal.delta')) { a.text += c.delta; on(c.delta); }
+    if (c.type === 'response.refusal.delta') a.end = 'refused';
+    if (c.type !== 'response.completed' && c.type !== 'response.incomplete') continue;
+    whole = true;
+    if (c.type === 'response.incomplete') a.end = d?.incomplete_details?.reason === 'content_filter' ? 'refused' : 'length';
+    if (d?.model) a.model = d.model;
+    a.in = d?.usage?.input_tokens; a.out = d?.usage?.output_tokens; a.read = d?.usage?.input_tokens_details?.cached_tokens; a.wrote = d?.usage?.input_tokens_details?.cache_write_tokens;
+  }
+  if (!whole) throw new Error('AI_CUT');
+  return a;
+}
+
 interface ChatChunk { choices?: { delta?: { content?: string | null }; finish_reason?: string | null }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } | null; model?: string; error?: { message?: string } | string }
 async function askLocal(t: Target, system: string, turns: Turn[], f: Fetch, signal: AbortSignal, on: (s: string) => void): Promise<Answer> {
   const r = await send(f, `${t.url}/chat/completions`, {
@@ -151,7 +180,7 @@ async function askLocal(t: Target, system: string, turns: Turn[], f: Fetch, sign
   return a;
 }
 
-export const ask = (t: Target, ...a: [system: string, turns: Turn[], f: Fetch, signal: AbortSignal, on: (s: string) => void]): Promise<Answer> => (t.provider === 'claude' ? askClaude : t.provider === 'gemini' ? askGemini : askLocal)(t, ...a);
+export const ask = (t: Target, ...a: [system: string, turns: Turn[], f: Fetch, signal: AbortSignal, on: (s: string) => void]): Promise<Answer> => (t.provider === 'claude' ? askClaude : t.provider === 'openai' ? askOpenAi : t.provider === 'gemini' ? askGemini : askLocal)(t, ...a);
 
 /** The models that this key or this computer offers right now. */
 export async function models(t: Omit<Target, 'model'>, f: Fetch): Promise<{ id: string; name: string }[]> {
@@ -164,6 +193,7 @@ export async function models(t: Omit<Target, 'model'>, f: Fetch): Promise<{ id: 
     const r = await (await send(f, `${t.url}/v1beta/models?pageSize=1000`, { signal, headers: { 'x-goog-api-key': t.key } })).json() as { models?: { name: string; displayName?: string; supportedGenerationMethods?: string[] }[] };
     return (r.models ?? []).filter(m => /^models\/gemini/.test(m.name) && (m.supportedGenerationMethods ?? []).includes('generateContent')).map(m => ({ id: m.name.slice(7), name: m.displayName ?? m.name.slice(7) }));
   }
-  const r = await (await send(f, `${t.url}/models`, { signal, headers: t.key ? { authorization: `Bearer ${t.key}` } : {} })).json() as { data?: { id: string }[] };
-  return (r.data ?? []).map(m => ({ id: m.id, name: m.id }));
+  const chat = (id: string) => t.provider !== 'openai' || (/^(?:gpt-|o\d|chatgpt)/.test(id) && !/audio|realtime|image|transcribe|tts|search|instruct|codex|live|translate/.test(id));
+  const r = await (await send(f, `${t.url}${t.provider === 'openai' ? '/v1' : ''}/models`, { signal, headers: t.key ? { authorization: `Bearer ${t.key}` } : {} })).json() as { data?: { id: string }[] };
+  return (r.data ?? []).filter(m => chat(m.id)).map(m => ({ id: m.id, name: m.id }));
 }

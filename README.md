@@ -19,6 +19,7 @@
 | **Organización** | Carpetas que heredan acceso, etiquetas, favoritos, historial, búsqueda con `Ctrl+Shift+K`, comandos guardados con `{{variables}}` |
 | **Contraseñas** | Guardadas en la bóveda, o leídas al conectar desde 1Password, Bitwarden, KeePassXC, pass o un comando tuyo |
 | **Automatizar** | Comandos antes de conectar y al terminar, un comando en muchos servidores a la vez, cambios en grupo |
+| **IA** | Pregunta sobre lo que ves: copiar para tu chat, tu aplicación de Claude, ChatGPT o GitHub Copilot, o un panel con tu clave. Apagada hasta que la permites en cada conexión |
 | **Registro** | Grabación de terminales y escritorios con reproductor, y actividad con duración que se exporta a CSV |
 | **Equipos** | Listas compartidas cifradas en una carpeta común, con permisos de editar o solo usar |
 | **Red** | Comprobar qué servidores responden, Wake-on-LAN |
@@ -52,6 +53,19 @@ Al cerrar la ventana, la aplicación sigue en la bandeja del sistema mientras el
 3. La otra persona elige *Unirse a una*, el archivo y su código.
 
 Quien solo puede usar no ve las contraseñas en la aplicación, pero su equipo las necesita para conectar, así que alguien con conocimientos podría sacarlas. Al quitar a una persona, cambia también las contraseñas que conocía. Más en [SECURITY.md](SECURITY.md).
+
+## Preguntar a la IA
+
+Pulsa el icono de las chispas en una sesión y permite la IA en esa conexión. Con equipos de clientes, confirma antes que lo aceptan; para prohibirla en una carpeta, edítala y marca *Prohibir la IA en todo lo que contiene*.
+
+| Forma | Qué necesitas | Costo |
+|---|---|---|
+| Copiar y pegar en tu chat | Claude, ChatGPT, Gemini o Copilot | Ninguno extra |
+| Desde Claude Desktop, ChatGPT, GitHub Copilot o Gemini CLI | Activarlo en *Ajustes*, *Inteligencia artificial* | El de tu suscripción |
+| Panel de la aplicación | Clave de API de Claude, OpenAI o Gemini | Por uso, con estimado y tope |
+| Panel con un modelo local | Ollama o LM Studio | Ninguno |
+
+La IA nunca ejecuta nada: propone, y tú pulsas Enter. La aplicación tapa las claves que reconoce, pero ningún filtro las reconoce todas, así que revisa el texto antes de enviarlo. Los pasos están en el [runbook](docs/RUNBOOK.md#fase-2l-preguntar-a-la-ia).
 
 Consulta los cambios de cada versión en [CHANGELOG.md](CHANGELOG.md).
 
@@ -94,6 +108,8 @@ Datos de las ediciones gratuitas, consultados en diciembre de 2026.
 - 1Password y Bitwarden se leen con sus herramientas `op` y `bw`, que hay que instalar aparte. Falta probarlos con cuentas reales.
 - Las grabaciones de escritorio no llevan sonido. Las de Azure y consolas web no existen todavía.
 - La actividad se guarda en la bóveda de cada persona; no hay auditoría central para equipos.
+- La IA se ha probado con servicios simulados y con los programas oficiales de Codex, GitHub Copilot, Gemini y Claude Code solo hasta el registro. Falta probarla con cuentas reales.
+- La aplicación Copilot de Microsoft no permite conectar programas de tu equipo, así que con ella se usa *Copiar*.
 - Usar todos los monitores funciona en la aplicación, no en el navegador.
 
 ## Desarrollo
@@ -104,6 +120,7 @@ npm start         # compilar y abrir
 npm run check     # tipos, estilo y pruebas unitarias
 npm run test:e2e  # la aplicación real contra un servidor SSH de prueba
 npm run test:browser  # la interfaz dentro de Chrome
+npm run test:ai   # la IA y la extensión, contra servicios simulados
 npm run dist      # instaladores en release/
 ```
 

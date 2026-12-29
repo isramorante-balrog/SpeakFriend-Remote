@@ -12,7 +12,7 @@ Todos los comandos son para **PowerShell 7 (`pwsh`)** y funcionan en Windows, ma
 | [6](#fase-6-publicar-una-versión) | Publicar una versión | **Sí** |
 | [7](#fase-7-retirar-una-versión) | Retirar una versión | **Sí, borra** |
 
-Para usar la aplicación bastan las fases 1 a 3. El uso desde el navegador está en [2B](#fase-2b-usarla-desde-el-navegador), Azure en [2D](#fase-2d-azure-virtual-desktop) y las carpetas compartidas, el portapapeles y *Mantener activa* en [2E](#fase-2e-carpetas-portapapeles-y-mantener-activa). Lo nuevo de 1.5.0: [RD Gateway, micrófono, impresora y monitores](#fase-2f-rd-gateway-micrófono-impresora-y-monitores), [gestores de contraseñas](#fase-2g-gestores-de-contraseñas), [comandos y acciones en grupo](#fase-2h-comandos-y-acciones-en-grupo), [grabaciones](#fase-2i-grabaciones-y-actividad), [listas compartidas](#fase-2j-listas-compartidas) y [consola serie, S3 y carpetas de Windows](#fase-2k-consola-serie-s3-y-carpetas-de-windows).
+Para usar la aplicación bastan las fases 1 a 3. El uso desde el navegador está en [2B](#fase-2b-usarla-desde-el-navegador), Azure en [2D](#fase-2d-azure-virtual-desktop) y las carpetas compartidas, el portapapeles y *Mantener activa* en [2E](#fase-2e-carpetas-portapapeles-y-mantener-activa). Lo nuevo de 1.6.0: [preguntar a la IA](#fase-2l-preguntar-a-la-ia). De 1.5.0: [RD Gateway, micrófono, impresora y monitores](#fase-2f-rd-gateway-micrófono-impresora-y-monitores), [gestores de contraseñas](#fase-2g-gestores-de-contraseñas), [comandos y acciones en grupo](#fase-2h-comandos-y-acciones-en-grupo), [grabaciones](#fase-2i-grabaciones-y-actividad), [listas compartidas](#fase-2j-listas-compartidas) y [consola serie, S3 y carpetas de Windows](#fase-2k-consola-serie-s3-y-carpetas-de-windows).
 
 ## Fase 1. Descargar, verificar e instalar
 
@@ -30,7 +30,7 @@ Resultado esperado: `✓ Logged in to github.com account <tu usuario>`. Si no ap
 
 ```powershell
 $Repo   = 'isramorante-balrog/SpeakFriend-Remote'
-$Tag    = 'v1.5.0'
+$Tag    = 'v1.6.0'
 $Folder = Join-Path $HOME 'Downloads' "speakfriend-remote-$Tag"
 New-Item -ItemType Directory -Path $Folder -Force | Out-Null
 gh release download $Tag --repo $Repo --pattern '*win-x64.exe' --pattern 'SHA256SUMS.txt' --dir $Folder
@@ -149,7 +149,7 @@ $Repo = 'isramorante-balrog/SpeakFriend-Remote'
 (Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest").tag_name
 ```
 
-`-Uri` es la misma dirección que consulta la aplicación. Resultado esperado: `v1.5.0` o posterior.
+`-Uri` es la misma dirección que consulta la aplicación. Resultado esperado: `v1.6.0` o posterior.
 
 **2C.2 Instalar.** Pulsa *Actualizar* en la barra superior y lee las novedades.
 
@@ -359,6 +359,65 @@ Resultado esperado: tu puerto (por ejemplo `COM3`), `TcpTestSucceeded : True` y 
 
 En la caja de conexión rápida también sirven `COM3 115200`, `/dev/ttyUSB0 9600` y `\\nas\fotos`.
 
+## Fase 2L. Preguntar a la IA
+
+Orden: permitir la conexión, probar con *Copiar*, y solo después conectar una aplicación o una clave. Con equipos de clientes, pregunta antes si lo permiten.
+
+**2L.1 Permitir y copiar.** Abre una sesión, pulsa las chispas y luego *Permitir en esta conexión*. Vuelve a pulsar las chispas, escribe tu pregunta y pulsa *Copiar*. Comprueba lo copiado:
+
+```powershell
+Get-Clipboard -Raw
+```
+
+| Parámetro | Significado |
+|---|---|
+| `-Raw` | Muestra todo como un solo texto, sin separar líneas |
+
+Resultado esperado: tu pregunta y el texto de la sesión, con `[oculto]` en lugar de las claves reconocidas. En Linux, `Get-Clipboard` necesita `xclip`.
+
+> **STOP & VERIFY:** confirma que no quedó ninguna clave ni dato de un cliente antes de pegarlo en un chat.
+
+**2L.2 Conectar tu aplicación.** En *Ajustes*, *Inteligencia artificial*, marca *Dejar que otras aplicaciones de este equipo lo pidan*.
+
+- **Claude Desktop:** pulsa *Guardar extensión para Claude Desktop*. En Claude abre *Settings*, *Extensions* y arrastra ahí el archivo. No necesita nada más.
+- **ChatGPT:** en la aplicación de escritorio abre *Settings*, *MCP servers*, *Add server*, elige *STDIO*, pega el primer comando que muestran los ajustes, guarda y reinicia.
+- **GitHub Copilot en VS Code:** ejecuta *MCP: Add Server* y pega el mismo comando.
+- **Copilot de Microsoft:** no admite programas de tu equipo. Usa el paso 2L.1.
+
+Todas menos Claude Desktop necesitan Node.js. Compruébalo y registra la que uses:
+
+```powershell
+node --version
+$Base = $IsWindows ? $env:APPDATA : $IsMacOS ? "$HOME/Library/Application Support" : "$HOME/.config"
+$Link = Join-Path $Base 'RDP Manager Pro' 'ai-link.cjs'
+Test-Path $Link
+```
+
+> **STOP & VERIFY:** confirma que la versión es `v20` o superior y que la última línea dice `True` antes de ejecutar el comando de tu aplicación. Si dice `False`, falta marcar la casilla en *Ajustes*.
+
+```powershell
+codex mcp add speakfriend -- node $Link                       # ChatGPT y Codex
+copilot mcp add speakfriend -- node $Link                     # GitHub Copilot CLI
+gemini mcp add -s user speakfriend node $Link                 # Gemini CLI
+claude mcp add --scope user speakfriend -- node $Link         # Claude Code
+```
+
+| Parámetro | Significado |
+|---|---|
+| `speakfriend` | Nombre con el que aparece en esa aplicación |
+| `--` | Lo que sigue es el programa que se inicia, no opciones |
+| `-s user`, `--scope user` | Vale para todas tus carpetas, no solo la actual |
+
+Ejecuta solo la línea de la aplicación que uses. Resultado esperado: un mensaje como `Added global MCP server 'speakfriend'`. Después, con una sesión permitida abierta, pide: *lista mis sesiones de SpeakFriend y lee la primera*. SpeakFriend Remote muestra el texto y espera tu respuesta. ChatGPT deja de esperar al minuto; para darle más tiempo agrega `tool_timeout_sec = 300` bajo `[mcp_servers.speakfriend]` en `~/.codex/config.toml`.
+
+> **STOP & VERIFY:** confirma el nombre de la sesión y el texto antes de pulsar *Compartir*, y lee el comando completo antes de pulsar Enter en la terminal.
+
+**2L.3 Panel con clave.** En *Ajustes*, *Inteligencia artificial*, elige el servicio, pega la clave y pulsa *Guardar y probar*. Resultado esperado: `Funciona:` con el número de modelos. La clave se paga por uso, aparte de tu suscripción.
+
+> **STOP & VERIFY:** confirma el tope mensual en la aplicación y pon también un límite en tu cuenta del servicio antes de la primera pregunta.
+
+**2L.4 Quitarlo.** Desmarca la casilla: la conexión se cierra al momento y `Test-Path $Link` devuelve `False`. Después quita el registro de la otra aplicación, por ejemplo con `codex mcp remove speakfriend`. Las conversaciones se borran en *Conversaciones y proyectos*.
+
 ## Fase 3. Respaldar y restaurar
 
 **3.1 Respaldar.** Abre *Importar y exportar*, escribe una contraseña para el respaldo y pulsa *Guardar respaldo*. Comprueba el archivo:
@@ -405,7 +464,7 @@ npm run check
 $LASTEXITCODE
 ```
 
-Resultado esperado: `Test Files 8 passed`, `Tests 53 passed` y `0`.
+Resultado esperado: `Test Files 10 passed`, `Tests 73 passed` y `0`.
 
 **5.2 Aplicación real contra un servidor de prueba**
 
@@ -415,9 +474,11 @@ npm run test:e2e     # en Linux sin pantalla: xvfb-run -a npm run test:e2e
 $LASTEXITCODE
 npm run test:browser # necesita Google Chrome instalado
 $LASTEXITCODE
+npm run test:ai      # la IA y la extensión, sin cuentas reales
+$LASTEXITCODE
 ```
 
-Resultado esperado: dieciséis líneas `ok` en la primera prueba y diez en la segunda, ninguna con `FAIL`, y `0`.
+Resultado esperado: dieciséis líneas `ok` en la primera prueba, once en la segunda y dieciséis en la tercera, ninguna con `FAIL`, y `0`.
 
 ```text
 ok   ask for the host key, sign in and type (393 ms)
@@ -437,7 +498,7 @@ npm run test:packaged -- $Exe.FullName
 
 `npm run dist` usa `--publish never`, así que nunca sube nada. El argumento de `test:packaged` es el ejecutable: en Linux `release/linux-unpacked/rdp-manager-pro`; en macOS con Apple Silicon `release/mac-arm64/SpeakFriend Remote.app/Contents/MacOS/SpeakFriend Remote`.
 
-Resultado esperado: cuatro líneas `ok` y `version 1.5.0`.
+Resultado esperado: cuatro líneas `ok` y `version 1.6.0`.
 
 **5.3B Probar la actualización automática**
 
@@ -565,6 +626,8 @@ gh release delete "v$Version" --repo $Repo --cleanup-tag
 | `src/main/bulk.ts`, `recorder.ts` | Comando en grupo y grabaciones | `npm run test:e2e`, pasos *one command on several servers* y *a recording that plays back* |
 | `src/main/print.ts`, `src/renderer/views/mic.ts`, `monitors.ts` | Impresora, micrófono y monitores | Fase 2F con un Windows remoto |
 | `src/renderer/views/keep.tsx` | Mantener activa | `npm run test:e2e`, paso *Azure*; `query user` en un Windows remoto |
+| `src/main/ai.ts`, `assistant.ts`, `mask.ts` | Servicios de IA, conversaciones, permisos y claves tapadas | `npx vitest run test/unit/ai.test.ts`; `npm run test:ai` |
+| `src/main/link.ts`, `src/link`, `scripts/mcpb.mjs` | Conexión con Claude Desktop, ChatGPT y otras | `npx vitest run test/unit/link.test.ts`; `npm run test:ai` |
 | `engine/` | Motor de RDP compilado | `bash engine/build.sh` lo vuelve a crear; después, `npm run test:e2e` |
 | `src/main/web.ts`, `src/browser` | Acceso desde el navegador | `npm run test:browser` |
 | `src/main/updates.ts` | Buscar e instalar versiones nuevas | `npm run test:update` |

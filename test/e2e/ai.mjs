@@ -1,7 +1,7 @@
 // The AI panel in the real app, against stand-ins for the services.
 import { aiServer } from '../ai-server.mjs';
 import { call, createVault, launch, step } from './driver.mjs';
-import { ssh } from './server.mjs';
+import { ssh, typed } from './server.mjs';
 
 const ai = await aiServer();
 process.env.RMP_AI_HOME = ai.url;
@@ -47,10 +47,10 @@ await step('ask, see what it costs, and write the command without running it', a
   ai.seen.length = 0; await ask('Why is it slow?', 0); await shot('4-answer');
   const b = JSON.stringify(ai.seen[0].body); if (!b.includes('API_TOKEN=[oculto]') || /abc123secret|Secreta-1/.test(b)) throw new Error(b);
   await page.locator('.term-host').click(); await page.keyboard.press('Control+C'); await page.waitForTimeout(200);
-  const before = (await screen()).split('\n').length;
+  typed.length = 0;
   await panel.getByText('Type in the terminal').click(); await page.waitForTimeout(500);
-  const t = await screen(); if (!/df -h/.test(t)) throw new Error(t);
-  if (t.split('\n').length !== before) throw new Error('it was run');
+  const t = await screen(); if (!/df-h/.test(t.replace(/\s/g, ''))) throw new Error(t);
+  if (/[\r\n]/.test(typed.join('')) || !typed.length) throw new Error(`it was run: ${JSON.stringify(typed)}`);
 });
 await step('continue the last conversation or start another', async () => {
   await page.reload(); await page.waitForSelector('.bar');

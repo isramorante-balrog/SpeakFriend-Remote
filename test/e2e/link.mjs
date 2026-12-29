@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { call, createVault, launch, step } from './driver.mjs';
-import { ssh, web } from './server.mjs';
+import { ssh, typed, web } from './server.mjs';
 import net from 'node:net';
 
 /** A VNC server without password that shows one red screen of 64 by 48. */
@@ -69,10 +69,10 @@ await step('no means no', async () => {
 });
 await step('a command is typed and not run', async () => {
   await page.locator('.slot:not([hidden]) .term-host').click(); await page.keyboard.press('Control+C'); await page.waitForTimeout(200);
-  const before = (await screen()).split('\n').length, p = tool('suggest_command', { session: id, command: 'uptime\u202e\n' });
+  typed.length = 0; const p = tool('suggest_command', { session: id, command: 'uptime\u202e\n' });
   await dialog.getByText('Type this command?').waitFor(); await shot('link-3-suggest'); await dialog.locator('.primary').click();
   const r = await p; if (r.isError) throw new Error(JSON.stringify(r)); await page.waitForTimeout(400);
-  const t = await screen(); if (!/uptime/.test(t)) throw new Error(t); if (t.split('\n').length !== before) throw new Error('it was run');
+  const t = await screen(); if (!/uptime/.test(t.replace(/\s/g, ''))) throw new Error(t); if (/[\r\n]/.test(typed.join('')) || !typed.length) throw new Error(`it was run: ${JSON.stringify(typed)}`);
 });
 await step('desktops and web pages go as pictures, which can be covered', async () => {
   await call(page, 'doc:saveItems', [{ ...base, id: 'vnc', name: 'Red desktop', protocol: 'vnc', port: vnc.address().port, username: '', options: { ai: true } }, { ...base, id: 'page', name: 'Router page', protocol: 'web', port: web.address().port, credMode: 'ask', options: { ai: true, url: `http://127.0.0.1:${web.address().port}/` } }]);

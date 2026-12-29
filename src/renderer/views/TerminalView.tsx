@@ -8,8 +8,9 @@ import '@xterm/xterm/css/xterm.css';
 import { ChevronDown, ChevronUp, Circle, FileText, FolderOpen, Search, X } from 'lucide-react';
 import type { HostStats } from '../../shared/types.ts';
 import { bytes, call, explain, isMac, L, on } from '../bridge.ts';
-import { confirm, connect, fail, get, inputs, markActivity, patchTab, reconnect, set, toast, useStore, type Tab } from '../store.ts';
+import { confirm, connect, eyes, fail, get, inputs, markActivity, patchTab, reconnect, set, toast, useStore, type Tab } from '../store.ts';
 import { IconBtn } from '../ui/kit.tsx';
+import { AiButton, readTerm } from './look.tsx';
 import { KeepButton, useKeep } from './keep.tsx';
 import { THEMES } from './themes.ts';
 
@@ -18,8 +19,8 @@ export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boo
   const half = useRef(false), alive = useRef(false), tries = useRef(0), box = useRef<HTMLInputElement>(null);
   const [finding, setFinding] = useState(false), [q, setQ] = useState(''), [log, setLog] = useState<string | null>(null), [stats, setStats] = useState<HostStats | null>(null);
   const st = useStore(s => s.doc?.settings), broadcast = useStore(s => s.broadcast);
-  const sid = `${tab.id}#${tab.nonce}`, sidRef = useRef(sid), item = tab.item;
-  sidRef.current = sid;
+  const sid = `${tab.id}#${tab.nonce}`, sidRef = useRef(sid), statsRef = useRef(stats), item = tab.item;
+  sidRef.current = sid; statsRef.current = stats;
 
   const refit = () => { if (host.current?.offsetParent && host.current.clientWidth > 20) { try { fit.current?.fit(); } catch { /* not laid out yet */ } } };
 
@@ -33,6 +34,18 @@ export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boo
     term.current = t; fit.current = f; search.current = se;
     const send = (d: string) => { half.current = !/[\r\x03\x04\x15]$/.test(d); if (alive.current) call('term:write', sidRef.current, d).catch(() => {}); };
     inputs.set(tab.id, send);
+    eyes.set(tab.id, {
+      look: async () => { const text = readTerm(t, statsRef.current); return text ? { text: { kind: 'terminal', label: tab.item.name, text } } : {}; },
+      // Only in this terminal, and never with an Enter at the end: the person runs it.
+      insert: async s => {
+        const clean = s.replace(/\r\n?/g, '\n').replace(/[\0-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '').replace(/\t/g, ' ').trim();
+        if (!clean || !alive.current) return;
+        const many = clean.includes('\n'), safe = t.modes.bracketedPasteMode;
+        if (many && !safe && !await confirm(L('¿Escribir varias líneas?', 'Type several lines?'), L('Esta terminal ejecutará cada línea al recibirla.', 'This terminal will run each line as it arrives.'), L('Escribir y ejecutar', 'Type and run'), true)) return;
+        const d = clean.replace(/\n/g, '\r');
+        send(safe ? `\x1b[200~${d}\x1b[201~` : d); t.focus();
+      },
+    });
     t.onData(d => {
       if (!alive.current) { if (d === '\r') reconnect(tab.id); return; }
       if (get().broadcast) for (const w of inputs.values()) w(d); else send(d);
@@ -55,7 +68,7 @@ export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boo
     // The font may arrive after the first measurement.
     void document.fonts.load(`${s.fontSize}px "JetBrains Mono"`).then(() => { t.options.fontFamily = '"JetBrains Mono", Menlo, Consolas, monospace, ui-monospace'; refit(); });
     refit();
-    return () => { ro.disconnect(); inputs.delete(tab.id); t.dispose(); };
+    return () => { ro.disconnect(); inputs.delete(tab.id); eyes.delete(tab.id); t.dispose(); };
   }, [tab.id]);
 
   async function paste(): Promise<void> {
@@ -116,6 +129,7 @@ export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boo
       {stats && <div className="stats"><Meter k="CPU" v={stats.cpu} /><Meter k="RAM" v={stats.mem} title={bytes(stats.memTotal)} /><Meter k={L('Disco', 'Disk')} v={stats.disk} /><span>{L('Carga', 'Load')} {stats.load.toFixed(2)}</span><span>{L('Activo', 'Up')} {Math.floor(stats.uptime / 86400)}d {Math.floor(stats.uptime % 86400 / 3600)}h</span></div>}
       <i />
       {broadcast && <button type="button" className="live" onClick={() => set({ broadcast: false })}>{L('Escribiendo en todas', 'Typing in all')}</button>}
+      <AiButton tab={tab} size={14} />
       <KeepButton tab={tab} size={14} />
       <IconBtn label={L('Buscar', 'Search')} onClick={() => setFinding(true)}><Search size={14} /></IconBtn>
       {item.protocol === 'ssh' && <IconBtn label={L('Abrir archivos (SFTP)', 'Open files (SFTP)')} onClick={() => connect(item, 'sftp')}><FolderOpen size={14} /></IconBtn>}

@@ -10,7 +10,7 @@ import { THEMES } from '../views/themes.ts';
 const long = (ms: number): string => { const s = Math.round(ms / 1000), two = (n: number) => String(n).padStart(2, '0'); return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`; };
 const what = (h: HistoryEntry): string => ({
   connect: L('Conexión', 'Connection'), transfer: L('Archivo', 'File'), command: L('Comando en grupo', 'Bulk command'), script: L('Comando de este equipo', 'Command on this computer'),
-  export: L('Exportación', 'Export'), reveal: L('Contraseña vista', 'Password shown'), record: L('Grabación', 'Recording'), print: L('Impresión', 'Print'), team: L('Lista compartida', 'Shared list'),
+  export: L('Exportación', 'Export'), reveal: L('Contraseña vista', 'Password shown'), record: L('Grabación', 'Recording'), print: L('Impresión', 'Print'), team: L('Lista compartida', 'Shared list'), ai: L('Enviado a la IA', 'Sent to the AI'),
 })[h.action ?? 'connect'];
 
 export function ActivityDialog({ page: first = 'log' }: { page?: 'log' | 'rec' }) {

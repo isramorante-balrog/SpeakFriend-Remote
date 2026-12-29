@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ExternalLink, RotateCw } from 'lucide-react';
 import { AVD_HOME, avdIds, avdPartition, type Item } from '../../shared/types.ts';
 import { call, inBrowser, L } from '../bridge.ts';
-import { fail, patchTab, type Tab } from '../store.ts';
+import { eyes, fail, patchTab, type Tab } from '../store.ts';
+import { AiButton, fromBlob } from './look.tsx';
 import { KeepButton, useKeep } from './keep.tsx';
 import { IconBtn } from '../ui/kit.tsx';
 
@@ -18,7 +19,7 @@ function Outside({ tab }: { tab: Tab }) {
   return <div className="cover"><h3>{L('Se abre en su propia pestaña', 'Opens in its own tab')}</h3><p>{url}</p><div className="row"><button type="button" className="primary" onClick={go}><ExternalLink size={14} />{L('Abrir otra vez', 'Open again')}</button></div></div>;
 }
 
-interface WebviewEl extends HTMLElement { src: string; goBack(): void; goForward(): void; reload(): void; loadURL(u: string): Promise<void>; getURL(): string; sendInputEvent(e: { type: 'mouseMove'; x: number; y: number }): Promise<void> }
+interface WebviewEl extends HTMLElement { src: string; goBack(): void; goForward(): void; reload(): void; loadURL(u: string): Promise<void>; getURL(): string; capturePage(): Promise<{ toDataURL(): string }>; sendInputEvent(e: { type: 'mouseMove'; x: number; y: number }): Promise<void> }
 function Inside({ tab }: { tab: Tab }) {
   const host = useRef<HTMLDivElement>(null), view = useRef<WebviewEl>(null), side = useRef(0);
   const first = address(tab), avd = tab.item.protocol === 'avd';
@@ -33,6 +34,7 @@ function Inside({ tab }: { tab: Tab }) {
     host.current!.append(w); view.current = w;
     return () => { w.remove(); };
   }, [tab.id, tab.nonce]);
+  useEffect(() => { eyes.set(tab.id, { look: async () => { const v = view.current; return v ? { image: await fromBlob(await (await fetch((await v.capturePage()).toDataURL())).blob()) } : {}; } }); return () => { eyes.delete(tab.id); }; }, [tab.id]);
   useKeep(tab, () => {
     const v = view.current;
     if (!v) return;
@@ -41,6 +43,6 @@ function Inside({ tab }: { tab: Tab }) {
   });
   return <div className="web"><form onSubmit={e => { e.preventDefault(); const u = /^https?:\/\//i.test(url) ? url : `https://${url}`; view.current?.loadURL(u).catch(() => {}); }}>
     <IconBtn label={L('Atrás', 'Back')} onClick={() => view.current?.goBack()}><ArrowLeft size={15} /></IconBtn><IconBtn label={L('Adelante', 'Forward')} onClick={() => view.current?.goForward()}><ArrowRight size={15} /></IconBtn><IconBtn label={L('Recargar', 'Reload')} onClick={() => view.current?.reload()}><RotateCw size={14} /></IconBtn>
-    <input value={url} onChange={e => setUrl(e.target.value)} spellCheck={false} aria-label="URL" /><KeepButton tab={tab} size={14} /><IconBtn label={L('Abrir en el navegador', 'Open in the browser')} onClick={() => { call('app:external', url).catch(fail); }}><ExternalLink size={14} /></IconBtn></form>
+    <input value={url} onChange={e => setUrl(e.target.value)} spellCheck={false} aria-label="URL" /><AiButton tab={tab} size={14} /><KeepButton tab={tab} size={14} /><IconBtn label={L('Abrir en el navegador', 'Open in the browser')} onClick={() => { call('app:external', url).catch(fail); }}><ExternalLink size={14} /></IconBtn></form>
     {err && <p className="paneerr" role="alert">{err}</p>}<div className="web-host" ref={host} /></div>;
 }

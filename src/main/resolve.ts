@@ -54,7 +54,9 @@ export function jumpChain(doc: Doc, item: Item): Item[] {
 export function redact(doc: Doc): Doc {
   return {
     ...doc,
-    deleted: {}, history: [],
+    deleted: {}, history: [], chats: [],
+    ai: { ...doc.ai, keys: {}, has: Object.fromEntries(Object.entries(doc.ai.keys).map(([k, v]) => [k, !!v])) },
+    projects: doc.projects.map(p => ({ ...p, sources: p.sources.map(({ text: _t, ...s }) => s) })),
     teams: doc.teams.map(({ id, updatedAt, name, file, member, memberName, role, owner, rev, status, detail, at }) => ({ id, updatedAt, name, file, member, memberName, role, owner, rev, status, detail, at })),
     items: doc.items.map(({ password, ...i }) => ({ ...i, hasPassword: !!password })),
     credentials: doc.credentials.map(({ password, privateKey, passphrase: _p, ...c }) => ({ ...c, hasPassword: !!password, hasKey: !!privateKey })),

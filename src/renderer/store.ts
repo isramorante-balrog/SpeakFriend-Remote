@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { Doc, Handoff, Item, PromptReq, Protocol, TransferState, TunnelState, UpdateState, VaultStatus } from '../shared/types.ts';
+import type { AiAttach, Doc, Handoff, Item, PromptReq, Protocol, TransferState, TunnelState, UpdateState, VaultStatus } from '../shared/types.ts';
 import { PROTOCOLS, uid } from '../shared/types.ts';
 import { call, explain, inBrowser, L, on, quick, setLang } from './bridge.ts';
 
@@ -10,20 +10,26 @@ export const SLOTS: Record<Layout, number> = { one: 1, cols: 2, rows: 2, grid: 4
 
 export type Modal =
   | { type: 'edit'; item: Item; isNew: boolean }
-  | { type: 'credentials' } | { type: 'snippets' } | { type: 'tunnels' } | { type: 'settings' } | { type: 'import' } | { type: 'palette' } | { type: 'browser' } | { type: 'update' } | { type: 'teams' }
+  | { type: 'credentials' } | { type: 'snippets' } | { type: 'tunnels' } | { type: 'settings'; page?: 'ai' } | { type: 'import' } | { type: 'palette' } | { type: 'browser' } | { type: 'update' } | { type: 'teams' } | { type: 'ai'; page?: 'chats' | 'projects'; project?: string }
   | { type: 'activity'; page?: 'log' | 'rec' } | { type: 'bulk'; ids: string[] } | { type: 'bulkEdit'; ids: string[] }
   | { type: 'confirm'; title: string; body: string; ok: string; danger?: boolean; done: (y: boolean) => void }
   | { type: 'input'; title: string; label: string; value: string; password?: boolean; done: (v: string | null) => void };
+
+/** What is being written for the AI, one for each connection. */
+export interface AiDraft { /** Undefined until the person chooses, null for a new one. */ chat?: string | null; question: string; attach: AiAttach[]; image?: AiImage; masked: number; run?: string; asked?: string; live: string; error?: string }
+export interface AiImage { data: Uint8Array; type: 'image/png' | 'image/jpeg'; url: string }
+export const NO_DRAFT: AiDraft = { question: '', attach: [], masked: 0, live: '' };
 
 export interface State {
   vault: VaultStatus | null; doc: Doc | null; tabs: Tab[]; layout: Layout; slots: (string | null)[]; focus: number;
   modals: Modal[]; prompts: { id: string; req: PromptReq }[]; toasts: { id: string; text: string; kind: 'ok' | 'error' }[];
   transfers: TransferState[]; tunnels: Record<string, TunnelState>; probe: Record<string, number>;
   update: UpdateState; broadcast: boolean; sidebar: boolean; zen: boolean;
+  ai: boolean; drafts: Record<string, AiDraft>;
 }
 let state: State = {
   vault: null, doc: null, tabs: [], layout: 'one', slots: [null], focus: 0, modals: [], prompts: [], toasts: [], transfers: [], tunnels: {}, probe: {},
-  update: { status: 'idle' }, broadcast: false, sidebar: true, zen: false,
+  update: { status: 'idle' }, broadcast: false, sidebar: true, zen: false, ai: false, drafts: {},
 };
 const subs = new Set<() => void>();
 export const get = (): State => state;
@@ -130,6 +136,27 @@ export async function probeAll(): Promise<void> {
 /** Terminals register here to receive broadcast input and snippets. */
 export const inputs = new Map<string, (d: string) => void>();
 
+/* ---------- the AI panel ---------- */
+/** Sessions register how to read what is on the screen, and terminals also how to write a command without running it. */
+export const eyes = new Map<string, { look?: () => Promise<{ text?: AiAttach; image?: AiImage }>; insert?: (text: string) => Promise<void> }>();
+export const draft = (id: string, p: Partial<AiDraft>): void => set({ drafts: { ...state.drafts, [id]: { ...NO_DRAFT, ...state.drafts[id], ...p } } });
+export const ATTACH_MAX = 50000;
+/** Adds something to the question. Nothing leaves until the person sends it. */
+export async function attachAi(id: string, x: { text?: AiAttach; image?: AiImage }): Promise<void> {
+  if (x.image) { draft(id, { image: x.image }); return; }
+  if (!x.text) return;
+  const cut = x.text.text.length > ATTACH_MAX ? x.text.text.slice(-ATTACH_MAX) : x.text.text;
+  const r = await call('ai:mask', cut), d = state.drafts[id] ?? NO_DRAFT;
+  // The same source again replaces the old text instead of paying for it twice.
+  draft(id, { attach: [...d.attach.filter(a => a.label !== x.text!.label), { ...x.text, text: r.text }], masked: d.masked + r.count });
+}
+export async function askAi(tab: Tab): Promise<void> {
+  const place = await call('ai:place', tab.item.id);
+  // Looks before the panel opens and the session changes size.
+  if (place.allowed === 'yes') { const x = await eyes.get(tab.id)?.look?.(); if (x) await attachAi(tab.item.id, x); }
+  set({ ai: true });
+}
+
 /* ---------- moving between the app window and the browser ---------- */
 const packed = (): Handoff => ({ tabs: state.tabs.map(t => ({ item: t.item, as: t.as, keep: t.keep })), layout: state.layout });
 function unpack(h: Handoff | null): void {
@@ -159,7 +186,8 @@ export function start(): void {
   on('rec', (sid, rec) => patchTab(sid.split('#')[0]!, { rec }));
   on('tunnel', t => set({ tunnels: { ...state.tunnels, [t.id]: t } }));
   on('transfer', t => { const i = state.transfers.findIndex(x => x.id === t.id); set({ transfers: i < 0 ? [t, ...state.transfers].slice(0, 300) : state.transfers.map(x => x.id === t.id ? t : x) }); });
-  on('locked', () => { set({ doc: null, tabs: [], slots: Array.from({ length: SLOTS[state.layout] }, () => null), focus: 0, modals: [], prompts: [], transfers: [], tunnels: {}, probe: {}, broadcast: false }); void call('vault:status').then(vault => set({ vault })); });
+  on('ai', (run, text) => { const e = Object.entries(state.drafts).find(([, d]) => d.run === run); if (e) draft(e[0], { live: e[1].live + text }); });
+  on('locked', () => { set({ ai: false, drafts: {}, doc: null, tabs: [], slots: Array.from({ length: SLOTS[state.layout] }, () => null), focus: 0, modals: [], prompts: [], transfers: [], tunnels: {}, probe: {}, broadcast: false }); void call('vault:status').then(vault => set({ vault })); });
   void boot();
 }
 export async function boot(): Promise<void> {

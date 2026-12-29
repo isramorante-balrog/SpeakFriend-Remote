@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import { ArrowDownToLine, ArrowUp, ArrowUpFromLine, File, FilePlus, Folder, FolderPlus, House, Link2, RefreshCw, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUp, ArrowUpFromLine, File, FilePlus, Folder, FolderPlus, House, Link2, RefreshCw, Sparkles, X } from 'lucide-react';
 import type { FileEntry } from '../../shared/types.ts';
 import { bytes, call, explain, L, on, pathOf, platform, when } from '../bridge.ts';
-import { ask, confirm, fail, patchTab, toast, useStore, type Tab } from '../store.ts';
+import { act, ask, attachAi, confirm, fail, patchTab, set, toast, useStore, type Tab } from '../store.ts';
 import { Dialog, IconBtn, menu, type MenuItem } from '../ui/kit.tsx';
 import { useKeep } from './keep.tsx';
 import { SessionCover } from './DesktopBar.tsx';
@@ -44,7 +44,7 @@ export function FilesView({ tab }: { tab: Tab }) {
   const pane = (side: Side) => <Pane key={side} side={side} sid={sid} first={side === 'local' ? start.local : start.cwd} report={(v, r) => { at.current[side] = v; reload.current[side] = r; }}
     send={l => void transfer(side === 'local' ? 'up' : 'down', l, at.current[side === 'local' ? 'remote' : 'local'].path)}
     receive={(l, d) => void transfer(side === 'local' ? 'down' : 'up', l, d)} edit={async p => { try { setEdit({ side, path: p, text: await call('fs:read', sid, side, p) }); } catch (e) { fail(e); } }} />;
-  return <div className="files"><div className="panes">{pane('local')}{pane('remote')}</div><Queue sid={sid} />{edit && <Editor {...edit} sid={sid} close={() => setEdit(null)} saved={() => reload.current[edit.side]()} />}</div>;
+  return <div className="files"><div className="panes">{pane('local')}{pane('remote')}</div><Queue sid={sid} />{edit && <Editor {...edit} item={tab.item.id} sid={sid} close={() => setEdit(null)} saved={() => reload.current[edit.side]()} />}</div>;
 }
 
 function Pane({ side, sid, first, report, send, receive, edit }: { side: Side; sid: string; first: string; report: (v: { path: string; entries: FileEntry[] }, reload: () => void) => void; send: (l: { path: string; dir: boolean }[]) => void; receive: (l: { path: string; dir: boolean }[], dest: string) => void; edit: (p: string) => Promise<void> }) {
@@ -141,12 +141,13 @@ function Queue({ sid }: { sid: string }) {
   </div></section>;
 }
 
-function Editor({ side, path, text, sid, close, saved }: { side: Side; path: string; text: string; sid: string; close: () => void; saved: () => void }) {
+function Editor({ side, path, text, sid, close, saved, item }: { item: string; side: Side; path: string; text: string; sid: string; close: () => void; saved: () => void }) {
   // The text box turns CRLF into LF; the original line endings are restored on save.
   const crlf = /\r\n/.test(text), base = text.replace(/\r\n/g, '\n');
   const [v, setV] = useState(base), [ref, setRef] = useState(base), [busy, setBusy] = useState(false);
   const save = async () => { setBusy(true); try { await call('fs:write', sid, side, path, crlf ? v.replace(/\n/g, '\r\n') : v); setRef(v); saved(); toast(L('Archivo guardado', 'File saved')); } catch (e) { fail(e); } finally { setBusy(false); } };
+  const toAi = async () => { if ((await call('ai:place', item)).allowed !== 'yes') { set({ ai: true }); await leave(); return; } await attachAi(item, { text: { kind: 'file', label: path, text: v } }); set({ ai: true }); await leave(); };
   const leave = async () => { if (v === ref || await confirm(L('¿Descartar los cambios?', 'Discard changes?'), path, L('Descartar', 'Discard'), true)) close(); };
-  return <Dialog title={path} size="full" onClose={() => void leave()} onSubmit={() => void save()} foot={<><small>{v !== ref ? L('Cambios sin guardar', 'Unsaved changes') : ''}</small><i /><button type="button" onClick={() => void leave()}>{L('Cerrar', 'Close')}</button><button className="primary" disabled={busy || v === ref}>{L('Guardar', 'Save')}</button></>}>
+  return <Dialog title={path} size="full" onClose={() => void leave()} onSubmit={() => void save()} foot={<><small>{v !== ref ? L('Cambios sin guardar', 'Unsaved changes') : ''}</small><i /><button type="button" onClick={act(toAi)}><Sparkles size={14} />{L('Preguntar a la IA', 'Ask the AI')}</button><button type="button" onClick={() => void leave()}>{L('Cerrar', 'Close')}</button><button className="primary" disabled={busy || v === ref}>{L('Guardar', 'Save')}</button></>}>
     <textarea className="code" autoFocus spellCheck={false} value={v} onChange={e => setV(e.target.value)} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); if (v !== ref) void save(); } }} /></Dialog>;
 }

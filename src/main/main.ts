@@ -6,7 +6,9 @@ import { existsSync, promises as fs, readFileSync, watchFile, writeFileSync, unw
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { avdIds, HISTORY_MAX, newItem, parseQuick, uid, type Clip, type Credential, type Doc, type Handoff, type HistoryEntry, type Item, type PromptReq, type PromptRes, type Rpc, type VaultStatus } from '../shared/types.ts';
+import { avdIds, type AiProvider, HISTORY_MAX, newItem, parseQuick, uid, type Clip, type Credential, type Doc, type Handoff, type HistoryEntry, type Item, type PromptReq, type PromptRes, type Rpc, type VaultStatus } from '../shared/types.ts';
+import { checkUrl } from './ai.ts';
+import { Assistant } from './assistant.ts';
 import { Bulk } from './bulk.ts';
 import { emit, errText, type Ctx, type Peer } from './context.ts';
 import { driveName, Drives } from './drives.ts';
@@ -122,6 +124,10 @@ const secrets = new Secrets(ctx, (p, name, command, shared) => mayRun(p, name, c
 const recorder = new Recorder(() => path.join(path.dirname(ctx.logDir()), 'recordings'));
 const sessions = new Sessions({ allow: (p, i, c, why) => mayRun(p, i.name, c, why, !!i.team), log, changed: later });
 const bulk = new Bulk(ctx, (i, r, command) => { log({ itemId: i.id, name: i.name, protocol: i.protocol, host: i.host, ok: r.status === 'ok', detail: command.slice(0, 200), action: 'command', ms: r.ms }); later(); });
+const assistant = new Assistant({
+  doc: need, find, commit: () => commit(), log: e => { log(e); later(); }, fetch: (u, i) => enet.fetch(u, i),
+  home: app.isPackaged ? undefined : process.env.RMP_AI_HOME,
+});
 const teams = new Teams(need);
 const ended = (sid: string): void => sessions.end(sid);
 const terms = new Terminals(ctx, recorder, ended, (p, i) => mayRun(p, i.name, i.options.shell!.trim(), 'local', !!i.team));
@@ -140,7 +146,7 @@ async function commit(): Promise<Doc> {
 }
 /** Changes the vault, or leaves it as it was when a shared list does not allow the change. */
 async function edit(f: (d: Doc, touched: Set<string>) => void): Promise<Doc> {
-  const d = need(), keep = structuredClone({ items: d.items, credentials: d.credentials, tunnels: d.tunnels, teams: d.teams, mine: d.mine, deleted: d.deleted }), touched = new Set<string>();
+  const d = need(), keep = structuredClone({ items: d.items, credentials: d.credentials, tunnels: d.tunnels, teams: d.teams, mine: d.mine, chats: d.chats, projects: d.projects, deleted: d.deleted }), touched = new Set<string>();
   try { f(d, touched); for (const t of teams.settle()) touched.add(t); }
   catch (e) { Object.assign(d, keep); throw e; }
   const r = await commit();
@@ -166,7 +172,7 @@ let idle: NodeJS.Timeout | undefined, looking: NodeJS.Timeout | undefined;
 async function lock(): Promise<void> {
   clearInterval(idle); clearInterval(looking);
   unwatchFile(vault.file);
-  bulk.closeAll(); recorder.closeAll(); secrets.forget();
+  assistant.closeAll(); bulk.closeAll(); recorder.closeAll(); secrets.forget();
   terms.closeAll(); files.closeAll(); tunnels.stopAll(); gateway.closeAll(); drives.closeAll();
   for (const p of prompts.values()) p.done(null);
   prompts.clear(); temp.clear();
@@ -329,6 +335,7 @@ function wire(): void {
     d.items = d.items.filter(i => !dead.has(i.id));
     for (const t of d.tunnels.filter(x => dead.has(x.connectionId))) { tunnels.stop(t.id); d.deleted[t.id] = now; }
     d.tunnels = d.tunnels.filter(t => !dead.has(t.connectionId));
+    assistant.dropItems(dead);
     });
   });
   handle('doc:saveCredential', (_p, { hasPassword: _h, hasKey: _k, ...c }) => {
@@ -550,7 +557,8 @@ function wire(): void {
       // Connections of a shared list come back as personal ones, unless the list is already here.
       const own = <T extends { id: string; team?: string }>(l: T[]) => l.filter(x => !x.team || !d.teams.some(t => t.id === x.team)).map(x => ({ ...x, team: undefined })), renames = new Map((b.teams ?? []).map(t => [rootOf(t.id), uid()]));
       b.items = own(b.items).map(i => ({ ...i, id: renames.get(i.id) ?? i.id, parentId: i.parentId ? renames.get(i.parentId) ?? i.parentId : null })); b.credentials = own(b.credentials);
-      add(d.items, b.items); add(d.credentials, b.credentials); add(d.snippets, b.snippets); add(d.tunnels, b.tunnels);
+      add(d.items, b.items); add(d.credentials, b.credentials); add(d.snippets, b.snippets); add(d.tunnels, b.tunnels); add(d.projects, b.projects); add(d.chats, b.chats);
+      for (const [k, v] of Object.entries(b.ai?.keys ?? {})) if (v && !d.ai.keys[k as AiProvider]) d.ai.keys[k as AiProvider] = v;
       d.knownHosts = { ...b.knownHosts, ...d.knownHosts };
       pending = null;
       await commit();
@@ -635,6 +643,40 @@ function wire(): void {
     await fs.appendFile(f, data, { mode: 0o600 });
     return f;
   });
+  handle('ai:save', (_p, c) => {
+    const a = need().ai;
+    if (c.localUrl !== undefined) {
+      const url = checkUrl(c.localUrl);
+      // The key of one server is not for another.
+      if (new URL(url).origin !== new URL(a.localUrl).origin && c.keys?.local === undefined) delete a.keys.local;
+      a.localUrl = url;
+    }
+    for (const [k, v] of Object.entries(c.keys ?? {})) { const key = v.trim(); if (/[^\x21-\x7e]/.test(key)) throw new Error('AI_KEY: '); if (key) a.keys[k as AiProvider] = key; else delete a.keys[k as AiProvider]; }
+    a.models = { ...a.models, ...c.models };
+    if (c.provider) a.provider = c.provider;
+    if (c.terminal !== undefined) a.terminal = c.terminal;
+    if (c.cap !== undefined && c.cap >= 0) a.cap = c.cap;
+    a.at = Date.now();
+    return commit();
+  });
+  handle('ai:models', (_p, k) => assistant.models(k));
+  handle('ai:place', (_p, id) => assistant.place(id));
+  handle('ai:chats', () => assistant.chats());
+  handle('ai:chat', (_p, id) => assistant.chat(id));
+  handle('ai:rename', async (_p, id, title) => { const c = assistant.chat(id); if (title.trim()) { c.title = title.trim().slice(0, 120); c.updatedAt = Date.now(); await commit(); } });
+  handle('ai:forget', async (_p, ids) => { assistant.forget(ids); await commit(); });
+  handle('ai:saveProject', (_p, x) => { assistant.saveProject(x); return commit(); });
+  handle('ai:deleteProject', (_p, id) => { assistant.deleteProject(id); return commit(); });
+  handle('ai:source', (_p, id, s) => need().projects.find(x => x.id === id)?.sources.find(x => x.id === s)?.text ?? '');
+  handle('ai:mask', (_p, t) => assistant.mask(t));
+  handle('ai:preview', (_p, q) => assistant.preview(q));
+  handle('ai:copy', async (_p, q) => {
+    const r = assistant.copy(q);
+    await putClip(q.image ? { 'image/png': q.image } : { 'text/plain': r.text });
+    return { count: r.count };
+  });
+  handle('ai:ask', (p, run, q) => assistant.ask(p, run, q));
+  handle('ai:stop', (_p, run) => assistant.stop(run));
   handle('clip:read', () => clipboard.readText());
   handle('clip:write', (_p, t) => clipboard.writeText(t));
   handle('clip:get', async (_p, last) => { const c = await readClip(); return c.stamp === last ? null : c; });
@@ -662,7 +704,7 @@ const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src
 
 /** Ends everything a window or browser tab had open. */
 function leave(p: Peer): void {
-  bulk.closeFor(p); recorder.closeFor(p); printer.closeFor(p); micFor.delete(p);
+  assistant.closeFor(p); bulk.closeFor(p); recorder.closeFor(p); printer.closeFor(p); micFor.delete(p);
   terms.closeFor(p); files.closeFor(p); drives.closeFor(p); pickup.closeFor(p);
   awake.delete(p); stayAwake();
   for (const [k, x] of prompts) if (x.to === p) { x.done(null); prompts.delete(k); }

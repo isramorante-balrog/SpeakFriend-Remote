@@ -31,6 +31,12 @@ const LocalPath = ({ o, opt }: Part) => <Field label={L('Carpeta local inicial',
 const AutoLog = ({ o, opt }: Part) => <Check label={L('Guardar registro siempre', 'Always log the session')} value={!!o.autoLog} onChange={x => opt({ autoLog: x })} />;
 const AutoRecord = ({ o, opt }: Part) => { const all = useStore(s => s.doc!.settings.recordAll); return <Check label={L('Grabar siempre la sesión', 'Always record the session')} hint={L('Las grabaciones están en Actividad', 'Recordings are in Activity')} value={o.autoRecord ?? all} onChange={x => opt({ autoRecord: x })} />; };
 
+function AllowAi({ v, opt }: { v: Item; opt: Part['opt'] }) {
+  const items = useStore(s => s.doc!.items), above = (id: string | null, n = 0): Item | undefined => { const f = id && n < 50 ? items.find(i => i.id === id) : undefined; return f && (f.options.aiOff ? f : above(f.parentId, n + 1)); };
+  const ban = above(v.parentId);
+  return <Check label={L('Permitir compartir esta sesión con la IA', 'Allow sharing this session with the AI')} hint={ban ? L(`No tiene efecto: la carpeta "${ban.name}" la prohíbe.`, `No effect: the folder "${ban.name}" forbids it.`) : L('Nada sale hasta que tú lo pidas. Confirma que tu cliente lo permite.', 'Nothing leaves until you ask for it. Make sure your client allows it.')} value={!!v.options.ai} onChange={x => opt({ ai: x || undefined })} />;
+}
+
 const AMAZON = 's3.amazonaws.com';
 const BAUDS = [1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600];
 function SerialPorts({ value, onChange }: { value: string; onChange: (v: string) => void }) {
@@ -132,6 +138,7 @@ export function EditDialog({ item, isNew }: { item: Item; isNew: boolean }) {
       {!folder && kind === 'terminal' && <AutoLog o={o} opt={opt} />}
       {!folder && (kind === 'terminal' || kind === 'desktop') && <AutoRecord o={o} opt={opt} />}
       {!folder && (kind === 'files' || p === 'ssh') && <LocalPath o={o} opt={opt} />}
+      {!folder && <AllowAi v={v} opt={opt} />}
       {!folder && <Check label={L('Favorita', 'Favourite')} value={v.favorite} onChange={x => up({ favorite: x })} />}
     </div>}
     {page === 'more' && <fieldset disabled={locked} className="grid">
@@ -139,6 +146,8 @@ export function EditDialog({ item, isNew }: { item: Item; isNew: boolean }) {
       <div className="field wide"><span>{L('Color', 'Colour')}</span><div className="colors">{COLORS.map(c => <button type="button" key={c} aria-label={c || L('Sin color', 'No colour')} aria-pressed={(v.color ?? '') === c} className={(v.color ?? '') === c ? 'on' : ''} style={{ background: c || 'transparent' }} onClick={() => up({ color: c || undefined })} />)}</div></div>
       <Field label={L('Notas', 'Notes')} wide><textarea rows={5} value={v.notes} onChange={e => up({ notes: e.target.value })} /></Field>
       {!folder && !team && <Check label={L('Favorita', 'Favourite')} value={v.favorite} onChange={x => up({ favorite: x })} />}
+      {!folder && !team && <AllowAi v={v} opt={opt} />}
+      {(folder || team) && <Check label={folder ? L('Prohibir la IA en todo lo que contiene', 'Forbid the AI in everything inside') : L('Prohibir la IA en esta conexión', 'Forbid the AI in this connection')} hint={L('Gana sobre cualquier permiso. En una lista compartida vale para todas las personas.', 'It wins over any permission. In a shared list it applies to everyone.')} value={!!o.aiOff} onChange={x => opt({ aiOff: x || undefined })} />}
     </fieldset>}
   </Dialog>;
 }

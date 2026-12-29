@@ -86,6 +86,10 @@ export interface ConnOptions {
   /** Connect even if the command before fails. */
   beforeOptional?: boolean;
   autoRecord?: boolean;
+  /** This person allows sending what they choose from this connection to an AI. Off unless asked for, and never shared. */
+  ai?: boolean;
+  /** Forbids it here and in everything inside. It wins over any permission and travels with shared lists. */
+  aiOff?: boolean;
   // web
   url?: string;
 }
@@ -167,7 +171,44 @@ export interface Tunnel {
 
 export interface KnownHost { fingerprint: string; kind: 'ssh' | 'tls'; addedAt: number }
 
-export interface HistoryEntry { at: number; itemId: string; name: string; protocol: Protocol; host: string; ok: boolean; detail?: string; /** Empty for a connection. */ action?: 'transfer' | 'command' | 'script' | 'export' | 'reveal' | 'record' | 'print' | 'team'; /** How long it lasted, in milliseconds. */ ms?: number }
+export type AiProvider = 'claude' | 'gemini' | 'local';
+export interface AiConfig {
+  provider: AiProvider;
+  models: Record<AiProvider, string>;
+  /** The UI never receives them: it gets the flags instead. */
+  keys: Partial<Record<AiProvider, string>>;
+  has?: Partial<Record<AiProvider, boolean>>;
+  /** OpenAI compatible address of Ollama, LM Studio and the like. */
+  localUrl: string;
+  /** Allowed in the local terminal, which is not a saved connection. */
+  terminal: boolean;
+  /** Dollars a month after which the app stops asking. 0 has no limit. */
+  cap: number;
+  /** What this app worked out from the prices it knows. The bill of the provider is the one that counts. */
+  spent: { month: string; usd: number };
+  at: number;
+}
+/** A document of the project that goes with every question while it is on. The UI receives the size and not the text. */
+export interface AiSource { id: string; name: string; text?: string; size: number; on: boolean }
+/** Connections that share conversations, notes and sources. A connection or folder is in one project at most. */
+export interface AiProject { id: string; updatedAt: number; name: string; notes: string; sources: AiSource[]; items: string[] }
+export interface AiAttach { kind: 'terminal' | 'file'; label: string; text: string }
+export interface AiMessage {
+  role: 'user' | 'assistant'; at: number; text: string;
+  /** Connection it was asked from. */
+  from?: string; attach?: AiAttach[];
+  /** A picture was sent. Pictures are never saved. */
+  picture?: boolean;
+  provider?: AiProvider; model?: string; in?: number; out?: number; usd?: number; end?: 'stopped' | 'length' | 'refused';
+}
+/** The scope is "project:id" or "item:id". A conversation never leaves its scope. */
+export interface AiChat { id: string; updatedAt: number; createdAt: number; scope: string; title: string; messages: AiMessage[]; summary?: string; /** Messages already covered by the summary. */ upto?: number }
+export interface AiChatInfo { id: string; title: string; scope: string; where: string; updatedAt: number; count: number; /** Rough tokens that each new question sends again. */ tokens: number; provider?: AiProvider }
+export interface AiPlace { allowed: 'yes' | 'off' | 'banned' | 'unsaved'; /** What forbids it. */ by?: string; project?: string; chats: AiChatInfo[] }
+export interface AiAsk { itemId: string; /** Missing starts a new conversation. */ chatId?: string; question: string; attach: AiAttach[]; image?: Uint8Array; imageType?: 'image/png' | 'image/jpeg'; provider: AiProvider }
+export interface AiPreview { to: string; model: string; text: string; tokens: { rules: number; chat: number; now: number }; /** Dollars, or nothing when the price of the model is not known. */ usd?: number; masked: number; images: number; /** The old part gets summarised first, with one more request. */ summary: boolean; /** Who answered before, when it is not the same. */ before?: AiProvider }
+
+export interface HistoryEntry { at: number; itemId: string; name: string; protocol: Protocol; host: string; ok: boolean; detail?: string; /** Empty for a connection. */ action?: 'transfer' | 'command' | 'script' | 'export' | 'reveal' | 'record' | 'print' | 'team' | 'ai'; /** How long it lasted, in milliseconds. */ ms?: number }
 export const HISTORY_MAX = 5000;
 
 export interface Settings {
@@ -194,6 +235,8 @@ export const DEFAULT_SETTINGS: Settings = {
   confirmMultilinePaste: true, scrollback: 10000, autoLockMinutes: 0, hostKeyPolicy: 'ask', confirmClose: true, sshMonitor: true, checkUpdates: true, keepAwake: false, recordAll: false, recordDays: 0,
 };
 
+export const DEFAULT_AI: AiConfig = { provider: 'claude', models: { claude: 'claude-haiku-5-5', gemini: 'gemini-3.5-flash-lite', local: '' }, keys: {}, localUrl: 'http://127.0.0.1:11434/v1', terminal: false, cap: 5, spent: { month: '', usd: 0 }, at: 0 };
+
 export interface Doc {
   items: Item[];
   credentials: Credential[];
@@ -204,6 +247,10 @@ export interface Doc {
   teams: Team[];
   /** Personal credentials for shared connections, by item. They never reach the shared file. */
   mine: Record<string, string>;
+  ai: AiConfig;
+  projects: AiProject[];
+  /** Empty in the UI, which asks for each one. */
+  chats: AiChat[];
   settings: Settings;
   settingsAt: number;
   /** Tombstones, so a synced copy does not bring deleted entries back. */
@@ -373,6 +420,23 @@ export interface Rpc {
   'app:external': (url: string) => void;
   'app:version': () => string;
   'app:saveFile': (name: string, data: Uint8Array) => string | null;
+  'ai:save': (c: { provider?: AiProvider; models?: Partial<Record<AiProvider, string>>; keys?: Partial<Record<AiProvider, string>>; localUrl?: string; terminal?: boolean; cap?: number }) => Doc;
+  'ai:models': (p: AiProvider) => { id: string; name: string }[];
+  'ai:place': (itemId: string) => AiPlace;
+  'ai:chats': () => AiChatInfo[];
+  'ai:chat': (id: string) => AiChat;
+  'ai:rename': (id: string, title: string) => void;
+  'ai:forget': (ids: string[]) => void;
+  'ai:saveProject': (p: AiProject) => Doc;
+  'ai:deleteProject': (id: string) => Doc;
+  'ai:source': (project: string, source: string) => string;
+  'ai:mask': (text: string) => { text: string; count: number };
+  'ai:preview': (q: AiAsk) => AiPreview;
+  /** Puts it on the clipboard, to paste it in the chat the person already uses. Copies the picture when there is one. */
+  'ai:copy': (q: AiAsk) => { count: number };
+  /** Ends with the conversation as it was saved. The text arrives meanwhile as "ai" events. */
+  'ai:ask': (run: string, q: AiAsk) => AiChat;
+  'ai:stop': (run: string) => void;
   'clip:read': () => string;
   'clip:write': (text: string) => void;
   'clip:get': (last: string) => Clip | null;
@@ -395,6 +459,7 @@ export interface Events {
   'locked': [];
   'handoff': [];
   'web': [s: WebAccess];
+  'ai': [run: string, text: string];
   'update': [s: UpdateState];
 }
 

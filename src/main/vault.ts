@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { DEFAULT_SETTINGS, HISTORY_MAX, type Doc } from '../shared/types.ts';
+import { DEFAULT_AI, DEFAULT_SETTINGS, HISTORY_MAX, type Doc } from '../shared/types.ts';
 
 /** scrypt cost: about 128 MB of memory per guess. */
 const KDF = { N: 131072, r: 8, p: 1 };
@@ -40,6 +40,7 @@ export function deriveKey(password: string, salt: Buffer, k = KDF): Promise<Buff
 
 export const emptyDoc = (): Doc => ({
   items: [], credentials: [], snippets: [], tunnels: [], knownHosts: {}, history: [], teams: [], mine: {},
+  ai: structuredClone(DEFAULT_AI), projects: [], chats: [],
   settings: { ...DEFAULT_SETTINGS }, settingsAt: 0, deleted: {},
 });
 
@@ -65,6 +66,9 @@ export function mergeDocs(a: Doc, b: Doc): Doc {
     history: [...hist.values()].sort((x, y) => y.at - x.at).slice(0, HISTORY_MAX),
     teams: newest(a.teams, b.teams, deleted),
     mine: { ...b.mine, ...a.mine },
+    ai: { ...(b.ai.at > a.ai.at ? b.ai : a.ai), spent: a.ai.spent.month === b.ai.spent.month ? (b.ai.spent.usd > a.ai.spent.usd ? b.ai.spent : a.ai.spent) : b.ai.spent.month > a.ai.spent.month ? b.ai.spent : a.ai.spent },
+    projects: newest(a.projects, b.projects, deleted),
+    chats: newest(a.chats, b.chats, deleted),
     settings: b.settingsAt > a.settingsAt ? b.settings : a.settings,
     settingsAt: Math.max(a.settingsAt, b.settingsAt),
     deleted,
@@ -137,7 +141,7 @@ export class Vault {
   private decode(key: Buffer, data: string): Doc {
     const d = JSON.parse(unseal(key, data).toString('utf8')) as Partial<Doc>;
     const base = emptyDoc();
-    return { ...base, ...d, settings: { ...base.settings, ...d.settings } };
+    return { ...base, ...d, settings: { ...base.settings, ...d.settings }, ai: { ...base.ai, ...d.ai } };
   }
 
   /** True when the password opens the vault on disk. */

@@ -1,0 +1,43 @@
+// Stands in for Claude, Gemini and a local model, with the shape of each one. No test talks to the real services.
+import { createServer } from 'node:http';
+
+export async function aiServer() {
+  const seen = [], say = { text: '', chunks: 4, delay: 0, status: 0, stop: '' };
+  const server = createServer((q, r) => {
+    let body = '';
+    q.on('data', d => { body += d; }).on('end', async () => {
+      const j = body ? JSON.parse(body) : null, url = q.url;
+      seen.push({ url, method: q.method, headers: q.headers, body: j });
+      if (say.status) { r.writeHead(say.status, { 'content-type': 'application/json' }); r.end(JSON.stringify({ type: 'error', error: { type: 'x', message: 'no way' } })); return; }
+      if (q.method === 'GET') {
+        r.writeHead(200, { 'content-type': 'application/json' });
+        r.end(JSON.stringify(url.includes('/gemini/') ? { models: [{ name: 'models/gemini-3.5-flash-lite', displayName: 'Lite', supportedGenerationMethods: ['generateContent'] }, { name: 'models/embedding', supportedGenerationMethods: ['embedContent'] }] } : url.includes('/claude/') ? { data: [{ type: 'model', id: 'claude-haiku-5-5', display_name: 'Haiku', created_at: '2026-01-01T00:00:00Z' }], has_more: false, first_id: null, last_id: null } : { data: [{ id: 'llama' }] }));
+        return;
+      }
+      const text = say.text || 'Revisa el disco:\n\n```bash\ndf -h\n```\nñ fin', n = Math.ceil(text.length / say.chunks), parts = Array.from({ length: say.chunks }, (_x, i) => text.slice(i * n, i * n + n)).filter(Boolean);
+      r.writeHead(200, { 'content-type': 'text/event-stream' });
+      const out = async (o, ev) => { const b = Buffer.from(`${ev ? `event: ${ev}\n` : ''}data: ${JSON.stringify(o)}\n\n`); r.write(b.subarray(0, 9)); await new Promise(ok => setTimeout(ok, say.delay)); r.write(b.subarray(9)); };
+      if (url.includes('/claude/')) {
+        const e = o => out(o, o.type);
+        await e({ type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: j.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 50, cache_creation_input_tokens: 0 } } });
+        await e({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
+        for (const p of parts) await e({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } });
+        await e({ type: 'content_block_stop', index: 0 });
+        await e({ type: 'message_delta', delta: { stop_reason: say.stop || 'end_turn', stop_sequence: null }, usage: { output_tokens: 20 } });
+        await e({ type: 'message_stop' });
+      } else if (url.includes('/gemini/')) {
+        await out({ candidates: [{ content: { parts: [{ text: 'secret thought', thought: true }] } }] });
+        for (const p of parts) await out({ candidates: [{ content: { role: 'model', parts: [{ text: p }] } }], modelVersion: j.model ?? 'gemini-3.5-flash-lite' });
+        await out({ candidates: [{ finishReason: say.stop || 'STOP' }], usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 20 } });
+      } else {
+        for (const p of parts) await out({ choices: [{ delta: { content: p } }] });
+        await out({ choices: [{ delta: {}, finish_reason: say.stop || 'stop' }] });
+        await out({ choices: [], usage: { prompt_tokens: 150, completion_tokens: 20 } });
+        r.write('data: [DONE]\n\n');
+      }
+      r.end();
+    });
+  });
+  await new Promise(ok => server.listen(0, '127.0.0.1', ok));
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, say, close: () => { server.closeAllConnections(); server.close(); } };
+}

@@ -44,6 +44,15 @@ await step('serial port driver (native module)', async () => {
   await page.locator('.node', { hasText: 'Consola' }).dblclick();
   await page.locator('.slot:not([hidden])', { hasText: /The port \S+ does not exist/ }).waitFor();
 });
+await step('the extension for other AI apps', async () => {
+  await call(page, 'ai:save', { terminal: true });
+  const { program } = await call(page, 'ai:link', true);
+  const say = [{ id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }, { method: 'notifications/initialized' }, { id: 2, method: 'tools/call', params: { name: 'list_sessions', arguments: {} } }];
+  const p = spawn(process.execPath, [program], { env, stdio: ['pipe', 'pipe', 'inherit'] }); let out = '';
+  p.stdout.on('data', d => { out += d; }); p.stdin.write(say.map(x => `${JSON.stringify({ jsonrpc: '2.0', ...x })}\n`).join(''));
+  for (let i = 0; i < 50 && !out.includes('"id":2'); i++) await new Promise(r => setTimeout(r, 200));
+  p.kill(); if (!/\\"name\\":\\"Terminal\\"/.test(out)) throw new Error(out);
+});
 if (errors.length) { console.log('page errors:', errors); process.exitCode = 1; }
 console.log(`version ${await call(page, 'app:version')}`);
 child.kill();

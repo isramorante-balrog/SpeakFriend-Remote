@@ -204,6 +204,8 @@ export interface AiMessage {
 /** The scope is "project:id" or "item:id". A conversation never leaves its scope. */
 export interface AiChat { id: string; updatedAt: number; createdAt: number; scope: string; title: string; messages: AiMessage[]; summary?: string; /** Messages already covered by the summary. */ upto?: number }
 export interface AiChatInfo { id: string; title: string; scope: string; where: string; updatedAt: number; count: number; /** Rough tokens that each new question sends again. */ tokens: number; provider?: AiProvider }
+/** An open session, as each window tells the app. */
+export interface AiTab { id: string; item: string; as: Protocol; state: string }
 export interface AiPlace { allowed: 'yes' | 'off' | 'banned' | 'unsaved'; /** What forbids it. */ by?: string; project?: string; chats: AiChatInfo[] }
 export interface AiAsk { itemId: string; /** Missing starts a new conversation. */ chatId?: string; question: string; attach: AiAttach[]; image?: Uint8Array; imageType?: 'image/png' | 'image/jpeg'; provider: AiProvider }
 export interface AiPreview { to: string; model: string; text: string; tokens: { rules: number; chat: number; now: number }; /** Dollars, or nothing when the price of the model is not known. */ usd?: number; masked: number; images: number; /** The old part gets summarised first, with one more request. */ summary: boolean; /** Who answered before, when it is not the same. */ before?: AiProvider }
@@ -283,8 +285,11 @@ export type PromptReq =
   | { type: 'notice'; host: string; text: string }
   | { type: 'run'; name: string; command: string; why: 'before' | 'after' | 'secret' | 'local'; shared: boolean }
   | { type: 'use'; name: string; host: string; credential: string; entry: string; shared: boolean }
+  /** Another app of this computer asks to see a session, or to type a command in it. */
+  | { type: 'aiRead'; tab: string; name: string; who: string }
+  | { type: 'aiWrite'; tab: string; name: string; who: string; text: string }
   | { type: 'interactive'; host: string; title: string; prompts: { prompt: string; echo: boolean }[] };
-export type PromptRes = null | { ok?: true; trust?: 'once' | 'always'; username?: string; password?: string; answers?: string[] };
+export type PromptRes = null | { ok?: true; trust?: 'once' | 'always'; username?: string; password?: string; answers?: string[]; text?: string; image?: Uint8Array; imageType?: 'image/png' | 'image/jpeg'; /** Nothing to read. */ empty?: true };
 
 export interface Recording { file: string; name: string; at: number; size: number; kind: 'term' | 'desk' }
 export interface BulkResult { id: string; name: string; status: 'running' | 'ok' | 'error'; code?: number; output: string; ms?: number }
@@ -437,6 +442,10 @@ export interface Rpc {
   /** Ends with the conversation as it was saved. The text arrives meanwhile as "ai" events. */
   'ai:ask': (run: string, q: AiAsk) => AiChat;
   'ai:stop': (run: string) => void;
+  /** Turns on or off the way in for Claude Desktop and the like. Without a value it only tells. */
+  'ai:link': (on?: boolean) => { on: boolean; program: string };
+  'ai:bundle': () => string | null;
+  'ai:tabs': (tabs: AiTab[]) => void;
   'clip:read': () => string;
   'clip:write': (text: string) => void;
   'clip:get': (last: string) => Clip | null;
@@ -455,6 +464,7 @@ export interface Events {
   'rec': [sid: string, on: boolean];
   'tunnel': [t: TunnelState];
   'prompt': [id: string, req: PromptReq];
+  'prompt:end': [id: string];
   'doc': [doc: Doc];
   'locked': [];
   'handoff': [];

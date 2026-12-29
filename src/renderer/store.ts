@@ -138,7 +138,7 @@ export const inputs = new Map<string, (d: string) => void>();
 
 /* ---------- the AI panel ---------- */
 /** Sessions register how to read what is on the screen, and terminals also how to write a command without running it. */
-export const eyes = new Map<string, { look?: () => Promise<{ text?: AiAttach; image?: AiImage }>; insert?: (text: string) => Promise<void> }>();
+export const eyes = new Map<string, { look?: () => Promise<{ text?: AiAttach; image?: AiImage }>; insert?: (text: string) => Promise<boolean> }>();
 export const draft = (id: string, p: Partial<AiDraft>): void => set({ drafts: { ...state.drafts, [id]: { ...NO_DRAFT, ...state.drafts[id], ...p } } });
 export const ATTACH_MAX = 50000;
 /** Adds something to the question. Nothing leaves until the person sends it. */
@@ -183,6 +183,7 @@ export function start(): void {
   on('handoff', () => { if (state.doc) void call('app:handoff').then(unpack); });
   on('doc', d => { if (state.doc) setDoc(d); else void boot(); });
   on('prompt', (id, req) => set({ prompts: [...state.prompts, { id, req }] }));
+  on('prompt:end', id => set({ prompts: state.prompts.filter(p => p.id !== id) }));
   on('rec', (sid, rec) => patchTab(sid.split('#')[0]!, { rec }));
   on('tunnel', t => set({ tunnels: { ...state.tunnels, [t.id]: t } }));
   on('transfer', t => { const i = state.transfers.findIndex(x => x.id === t.id); set({ transfers: i < 0 ? [t, ...state.transfers].slice(0, 300) : state.transfers.map(x => x.id === t.id ? t : x) }); });

@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, ExternalLink, RotateCw } from 'lucide-react';
 import { AVD_HOME, avdIds, avdPartition, type Item } from '../../shared/types.ts';
 import { call, inBrowser, L } from '../bridge.ts';
 import { eyes, fail, patchTab, type Tab } from '../store.ts';
-import { AiButton, fromBlob } from './look.tsx';
+import { AiButton, fromUrl } from './look.tsx';
 import { KeepButton, useKeep } from './keep.tsx';
 import { IconBtn } from '../ui/kit.tsx';
 
@@ -34,7 +34,7 @@ function Inside({ tab }: { tab: Tab }) {
     host.current!.append(w); view.current = w;
     return () => { w.remove(); };
   }, [tab.id, tab.nonce]);
-  useEffect(() => { eyes.set(tab.id, { look: async () => { const v = view.current; return v ? { image: await fromBlob(await (await fetch((await v.capturePage()).toDataURL())).blob()) } : {}; } }); return () => { eyes.delete(tab.id); }; }, [tab.id]);
+  useEffect(() => { eyes.set(tab.id, { look: async () => { const v = view.current; return v ? { image: await fromUrl((await v.capturePage()).toDataURL()) } : {}; } }); return () => { eyes.delete(tab.id); }; }, [tab.id]);
   useKeep(tab, () => {
     const v = view.current;
     if (!v) return;

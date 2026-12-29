@@ -5,6 +5,7 @@ import { bytes, call, explain, L, when } from '../bridge.ts';
 import { act, ask, closeModal, confirm, fail, get, setDoc, toast, useStore } from '../store.ts';
 import { Check, Dialog, Field, IconBtn, ProtoIcon } from '../ui/kit.tsx';
 import { aiName, Message, PROVIDERS, usd } from '../views/AiPanel.tsx';
+import { LinkSettings } from './Link.tsx';
 import { Secret } from './Edit.tsx';
 
 export function AiDialog({ page: first = 'chats', project }: { page?: 'chats' | 'projects'; project?: string }) {
@@ -79,6 +80,7 @@ export function AiSettings() {
     </div>
     <div className="row"><button type="button" className="primary" disabled={busy || (p !== 'local' && !key && !ai.has?.[p])} onClick={() => void load()}>{busy ? L('Probando', 'Testing') : L('Guardar y probar', 'Save and test')}</button>{err && <span className="err" role="alert">{err}</span>}</div>
     <div className="grid"><Field label={L('Tope mensual en dólares', 'Monthly cap in dollars')} hint={L(`Este mes: ${usd(ai.spent.month === month ? ai.spent.usd : 0)}, calculado aquí. 0 quita el tope. Pon también un límite en tu cuenta del servicio.`, `This month: ${usd(ai.spent.month === month ? ai.spent.usd : 0)}, worked out here. 0 removes the cap. Set a limit in your account of the service too.`)}><input type="number" min={0} step={1} key={ai.cap} defaultValue={ai.cap} onBlur={e => { const n = Number(e.target.value); if (n >= 0 && n !== ai.cap) void save({ cap: n }); }} /></Field>
-      <Check label={L('Permitir en la terminal local', 'Allow in the local terminal')} value={ai.terminal} onChange={terminal => void save({ terminal })} /></div></>;
+      <Check label={L('Permitir en la terminal local', 'Allow in the local terminal')} value={ai.terminal} onChange={terminal => void save({ terminal })} /></div>
+    <LinkSettings /></>;
 }
 const put = async (c: Partial<Pick<AiConfig, 'provider' | 'localUrl' | 'terminal' | 'cap' | 'keys'>> & { models?: Partial<AiConfig['models']> }): Promise<void> => { setDoc(await call('ai:save', c)); };

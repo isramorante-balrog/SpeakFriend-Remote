@@ -10,7 +10,7 @@ import type { HostStats } from '../../shared/types.ts';
 import { bytes, call, explain, isMac, L, on } from '../bridge.ts';
 import { confirm, connect, eyes, fail, get, inputs, markActivity, patchTab, reconnect, set, toast, useStore, type Tab } from '../store.ts';
 import { IconBtn } from '../ui/kit.tsx';
-import { AiButton, readTerm } from './look.tsx';
+import { AiButton, readTerm, tidy } from './look.tsx';
 import { KeepButton, useKeep } from './keep.tsx';
 import { THEMES } from './themes.ts';
 
@@ -38,12 +38,12 @@ export function TerminalView({ tab, visible, focused }: { tab: Tab; visible: boo
       look: async () => { const text = readTerm(t, statsRef.current); return text ? { text: { kind: 'terminal', label: tab.item.name, text } } : {}; },
       // Only in this terminal, and never with an Enter at the end: the person runs it.
       insert: async s => {
-        const clean = s.replace(/\r\n?/g, '\n').replace(/[\0-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g, '').replace(/\t/g, ' ').trim();
-        if (!clean || !alive.current) return;
+        const clean = tidy(s);
+        if (!clean || !alive.current) return false;
         const many = clean.includes('\n'), safe = t.modes.bracketedPasteMode;
-        if (many && !safe && !await confirm(L('¿Escribir varias líneas?', 'Type several lines?'), L('Esta terminal ejecutará cada línea al recibirla.', 'This terminal will run each line as it arrives.'), L('Escribir y ejecutar', 'Type and run'), true)) return;
+        if (many && !safe && !await confirm(L('¿Escribir varias líneas?', 'Type several lines?'), L('Esta terminal ejecutará cada línea al recibirla.', 'This terminal will run each line as it arrives.'), L('Escribir y ejecutar', 'Type and run'), true)) return false;
         const d = clean.replace(/\n/g, '\r');
-        send(safe ? `\x1b[200~${d}\x1b[201~` : d); t.focus();
+        send(safe ? `\x1b[200~${d}\x1b[201~` : d); t.focus(); return true;
       },
     });
     t.onData(d => {

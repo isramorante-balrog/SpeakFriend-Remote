@@ -50,6 +50,8 @@ export function VncView({ tab, focused }: { tab: Tab; focused: boolean }) {
       r.addEventListener('clipboard', e => { if (o.clipboard !== false) { last = (e as CustomEvent<{ text: string }>).detail.text; void call('clip:write', last); } });
       r.addEventListener('disconnect', e => {
         const clean = (e as CustomEvent<{ clean: boolean }>).detail.clean;
+        // Closing it twice is an error for the library.
+        r = null;
         if (off) return;
         if (opened) return finish(clean ? 'closed' : 'error', clean ? undefined : L('Se perdió la conexión con el servidor.', 'The connection to the server was lost.'));
         call('desk:result', tab.item.id, false, t.url).then(() => { const m = why || L('El servidor VNC no completó la conexión.', 'The VNC server did not complete the connection.'); void call('desk:result', tab.item.id, false, m).catch(() => {}); finish(why === 'CANCELLED' ? 'closed' : 'error', m); }, (x: Error) => finish(x.message === 'CANCELLED' ? 'closed' : 'error', x.message));

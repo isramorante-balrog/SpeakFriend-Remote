@@ -134,13 +134,13 @@ function Closed({ place, name, allow }: { place: AiPlace; name: string; allow: (
   return <div className="tip"><h3>{L(`¿Permitir la IA en "${name}"?`, `Allow the AI in "${name}"?`)}</h3><p>{L('Podrás compartir lo que elijas de esta sesión. Nada sale hasta que tú lo copies o lo envíes, y antes ves el texto exacto.', 'You will be able to share what you choose from this session. Nothing leaves until you copy or send it, and you see the exact text first.')}</p><p>{L('Si el equipo es de un cliente, confirma que lo permite.', 'If the computer belongs to a client, make sure they allow it.')}</p><button type="button" className="primary" onClick={allow}>{L('Permitir en esta conexión', 'Allow in this connection')}</button></div>;
 }
 
-export function Message({ m, insert }: { m: AiMessage; insert?: (t: string) => Promise<void> }) {
+export function Message({ m, insert }: { m: AiMessage; insert?: (t: string) => Promise<unknown> }) {
   if (m.role === 'user') return <div className="msg user"><p>{m.text}</p>{m.attach?.map((a, i) => <details key={i}><summary>{a.label}</summary><pre>{a.text}</pre></details>)}{m.picture && <small><Picture size={12} /> {L('Con captura (no se guarda)', 'With a screenshot (not saved)')}</small>}</div>;
   return <div className="msg"><Rich text={m.text} insert={insert} />{m.end && <small className="bad">{m.end === 'stopped' ? L('Detenida por ti', 'Stopped by you') : m.end === 'length' ? L('Se cortó por larga', 'Cut because of its length') : L('El servicio no quiso seguir', 'The service declined to go on')}</small>}<small>{m.model}{m.usd !== undefined && ` · ${usd(m.usd)}`}</small></div>;
 }
 
 /** Shows an answer without links or pictures: an answer could be steered by what a remote computer printed. */
-export function Rich({ text, insert }: { text: string; insert?: (t: string) => Promise<void> }) {
+export function Rich({ text, insert }: { text: string; insert?: (t: string) => Promise<unknown> }) {
   const parts = useMemo(() => {
     const out: { code: boolean; text: string }[] = []; let cur: string[] = [], fence = '';
     const flush = (code: boolean) => { const t = cur.join('\n'); if (t.trim()) out.push({ code, text: code ? t.replace(/\s+$/, '') : t }); cur = []; };

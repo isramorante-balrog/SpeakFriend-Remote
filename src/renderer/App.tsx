@@ -7,6 +7,7 @@ import { IconBtn, menu, MenuHost, ProtoIcon } from './ui/kit.tsx';
 import { editNew, itemMenu, Sidebar } from './Sidebar.tsx';
 import { AiPanel } from './views/AiPanel.tsx';
 import { AiDialog } from './dialogs/Ai.tsx';
+import { OpenTabs } from './dialogs/Link.tsx';
 import { ActivityDialog } from './dialogs/Activity.tsx';
 import { BulkDialog, BulkEditDialog } from './dialogs/Bulk.tsx';
 import { BrowserDialog } from './dialogs/Browser.tsx';
@@ -51,7 +52,7 @@ export function App() {
   }, []);
   if (!vault) return <div className="drag" />;
   return <div className={`app ${isMac && !inBrowser ? 'mac' : ''} ${inBrowser ? 'inbrowser' : ''} ${zen ? 'zen' : ''}`}>
-    {!doc ? <Gate /> : <><KeepAwake /><Titlebar /><div className="main">{sidebar && <Sidebar />}<Workspace /><AiPanel /></div>
+    {!doc ? <Gate /> : <><KeepAwake /><OpenTabs /><Titlebar /><div className="main">{sidebar && <Sidebar />}<Workspace /><AiPanel /></div>
       {modals.map((m, i) => { switch (m.type) { case 'edit': return <EditDialog key={m.item.id} item={m.item} isNew={m.isNew} />; case 'credentials': return <CredentialsDialog key={i} />; case 'snippets': return <SnippetsDialog key={i} />; case 'tunnels': return <TunnelsDialog key={i} />; case 'settings': return <SettingsDialog key={i} page={m.page} />; case 'import': return <ImportDialog key={i} />; case 'browser': return <BrowserDialog key={i} />; case 'update': return <UpdateDialog key={i} />; case 'activity': return <ActivityDialog key={i} page={m.page} />; case 'ai': return <AiDialog key={i} page={m.page} project={m.project} />; case 'teams': return <TeamsDialog key={i} />; case 'bulk': return <BulkDialog key={i} ids={m.ids} />; case 'bulkEdit': return <BulkEditDialog key={i} ids={m.ids} />; case 'palette': return <Palette key={i} />; case 'confirm': return <ConfirmDialog key={i} m={m} />; case 'input': return <InputDialog key={`${i}${m.label}`} m={m} />; } })}
       {prompts[0] && <PromptDialog key={prompts[0].id} {...prompts[0]} />}</>}
     <MenuHost /><div className="toasts" role="status">{toasts.map(t => <div key={t.id} className={t.kind}>{t.text}<IconBtn label={L('Cerrar', 'Close')} onClick={() => set({ toasts: get().toasts.filter(x => x.id !== t.id) })}><X size={13} /></IconBtn></div>)}</div>

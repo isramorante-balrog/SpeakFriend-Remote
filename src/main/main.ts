@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net as enet, nativeImage, screen, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type Session, type WebContents } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net as enet, nativeImage, Notification, screen, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type Session, type WebContents } from 'electron';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import dgram from 'node:dgram';
@@ -14,6 +14,7 @@ import { emit, errText, type Ctx, type Peer } from './context.ts';
 import { driveName, Drives } from './drives.ts';
 import { Files } from './files.ts';
 import { Gateway } from './gateway.ts';
+import { Link } from './link.ts';
 import { detect, fromSshConfig, toCsv, toRdpFile } from './importers.ts';
 import { Pickup } from './pickup.ts';
 import { Printer } from './print.ts';
@@ -128,6 +129,21 @@ const assistant = new Assistant({
   doc: need, find, commit: () => commit(), log: e => { log(e); later(); }, fetch: (u, i) => enet.fetch(u, i),
   home: app.isPackaged ? undefined : process.env.RMP_AI_HOME,
 });
+const link = new Link({
+  dir: app.getPath('userData'), server: path.join(import.meta.dirname, '../link/index.cjs'),
+  allowed: id => !!vault.doc && assistant.place(id).allowed === 'yes', find: id => id === 'local' ? localItem() : find(id), mask: t => assistant.mask(t).text,
+  log: (i, ok, detail) => { log({ itemId: i.id, name: i.name, protocol: i.protocol, host: i.host, ok, detail, action: 'ai' }); later(); },
+  prompt: (p, q, stop) => new Promise(ok => {
+    if (p.isDestroyed() || stop.aborted) return ok(null);
+    const id = uid();
+    prompts.set(id, { done: ok, to: p });
+    stop.addEventListener('abort', () => { if (prompts.delete(id)) { emit(p, 'prompt:end', id); ok(null); } }, { once: true });
+    emit(p, 'prompt', id, q);
+    // The person is looking at another app.
+    if (p instanceof BrowserPeer) { if (Notification.isSupported()) new Notification({ title: 'SpeakFriend Remote', body: need().settings.lang === 'es' ? 'La IA pide ver una sesión. Responde en la pestaña del navegador.' : 'The AI asks to see a session. Answer in the browser tab.' }).show(); }
+    else { const w = winOf(p); if (w.isMinimized()) w.restore(); w.show(); w.focus(); app.focus({ steal: true }); }
+  }),
+});
 const teams = new Teams(need);
 const ended = (sid: string): void => sessions.end(sid);
 const terms = new Terminals(ctx, recorder, ended, (p, i) => mayRun(p, i.name, i.options.shell!.trim(), 'local', !!i.team));
@@ -172,7 +188,7 @@ let idle: NodeJS.Timeout | undefined, looking: NodeJS.Timeout | undefined;
 async function lock(): Promise<void> {
   clearInterval(idle); clearInterval(looking);
   unwatchFile(vault.file);
-  assistant.closeAll(); bulk.closeAll(); recorder.closeAll(); secrets.forget();
+  link.stop(); assistant.closeAll(); bulk.closeAll(); recorder.closeAll(); secrets.forget();
   terms.closeAll(); files.closeAll(); tunnels.stopAll(); gateway.closeAll(); drives.closeAll();
   for (const p of prompts.values()) p.done(null);
   prompts.clear(); temp.clear();
@@ -189,6 +205,7 @@ function opened(peer: Peer): Doc {
   clearInterval(idle);
   idle = setInterval(() => { const m = vault.doc?.settings.autoLockMinutes ?? 0; if (m > 0 && vault.mode === 'password' && powerMonitor.getSystemIdleTime() >= m * 60) void lock(); }, 15000);
   updates.start();
+  void link.start().catch(() => {});
   clearInterval(looking);
   const look = () => { void teams.stale().then(async l => { for (const t of l) await syncTeam(t); }).catch(() => {}); };
   looking = setInterval(look, 5000); look();
@@ -677,6 +694,13 @@ function wire(): void {
   });
   handle('ai:ask', (p, run, q) => assistant.ask(p, run, q));
   handle('ai:stop', (_p, run) => assistant.stop(run));
+  handle('ai:link', async (_p, on) => { need(); if (on !== undefined) await link.set(on); return { on: link.on, program: link.program }; });
+  handle('ai:bundle', async p => {
+    const f = await saveAs(p, 'speakfriend-remote.mcpb', await fs.readFile(path.join(import.meta.dirname, '../link/speakfriend-remote.mcpb')));
+    if (f && !(p instanceof BrowserPeer)) shell.showItemInFolder(f);
+    return f;
+  });
+  handle('ai:tabs', (p, l) => link.setTabs(p, l));
   handle('clip:read', () => clipboard.readText());
   handle('clip:write', (_p, t) => clipboard.writeText(t));
   handle('clip:get', async (_p, last) => { const c = await readClip(); return c.stamp === last ? null : c; });
@@ -704,7 +728,7 @@ const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src
 
 /** Ends everything a window or browser tab had open. */
 function leave(p: Peer): void {
-  assistant.closeFor(p); bulk.closeFor(p); recorder.closeFor(p); printer.closeFor(p); micFor.delete(p);
+  link.closeFor(p); assistant.closeFor(p); bulk.closeFor(p); recorder.closeFor(p); printer.closeFor(p); micFor.delete(p);
   terms.closeFor(p); files.closeFor(p); drives.closeFor(p); pickup.closeFor(p);
   awake.delete(p); stayAwake();
   for (const [k, x] of prompts) if (x.to === p) { x.done(null); prompts.delete(k); }

@@ -4,6 +4,7 @@ import { uid, type AiAsk, type AiChat, type AiChatInfo, type AiMessage, type AiP
 import { call, explain, L, when } from '../bridge.ts';
 import { act, attachAi, draft, eyes, fail, get, NO_DRAFT, open, set, setDoc, toast, useStore, type AiDraft, type AiImage } from '../store.ts';
 import { Dialog, IconBtn } from '../ui/kit.tsx';
+import { DrivePanel, drivable } from './DrivePanel.tsx';
 import { fromCanvas } from './look.tsx';
 
 export const PROVIDERS: AiProvider[] = ['claude', 'openai', 'gemini', 'local'];
@@ -16,7 +17,7 @@ const amount = (n: number): string => n < 1000 ? String(n) : `${(n / 1000).toFix
 const HEAVY = 8000;
 
 export function AiPanel() {
-  const on = useStore(s => s.ai), tab = useStore(s => s.tabs.find(t => t.id === s.slots[s.focus]));
+  const on = useStore(s => s.ai), drive = useStore(s => s.drive), tab = useStore(s => s.tabs.find(t => t.id === s.slots[s.focus]));
   const [w, setW] = useState(() => Number(localStorage.getItem('ai-width')) || 380);
   if (!on) return null;
   const drag = (e: PointerEvent<HTMLDivElement>) => {
@@ -26,8 +27,8 @@ export function AiPanel() {
     el.onpointerup = () => { el.onpointermove = el.onpointerup = null; localStorage.setItem('ai-width', String(Math.round(last))); };
   };
   return <aside className="ai" style={{ width: w }} aria-label={L('Panel de IA', 'AI panel')}><div className="grip" onPointerDown={drag} />
-    <header><b>{L('Preguntar a la IA', 'Ask the AI')}</b><i /><IconBtn label={L('Conversaciones y proyectos', 'Conversations and projects')} onClick={() => open({ type: 'ai', page: 'chats' })}><FileText size={14} /></IconBtn><IconBtn label={L('Ajustes de la IA', 'AI settings')} onClick={() => open({ type: 'settings', page: 'ai' })}><Settings size={14} /></IconBtn><IconBtn label={L('Cerrar el panel', 'Close the panel')} onClick={() => set({ ai: false })}><X size={14} /></IconBtn></header>
-    {tab ? <Talk key={tab.item.id} item={tab.item.id} tab={tab.id} name={tab.item.name} /> : <p className="none">{L('Abre una sesión para preguntar sobre ella.', 'Open a session to ask about it.')}</p>}
+    <header>{drivable(tab) ? <div className="seg" role="tablist"><button type="button" role="tab" aria-selected={!drive} onClick={() => set({ drive: false })}>{L('Preguntar', 'Ask')}</button><button type="button" role="tab" aria-selected={drive} onClick={() => set({ drive: true })}>{L('Controlar', 'Control')}</button></div> : <b>{L('Preguntar a la IA', 'Ask the AI')}</b>}<i /><IconBtn label={L('Conversaciones y proyectos', 'Conversations and projects')} onClick={() => open({ type: 'ai', page: 'chats' })}><FileText size={14} /></IconBtn><IconBtn label={L('Ajustes de la IA', 'AI settings')} onClick={() => open({ type: 'settings', page: 'ai' })}><Settings size={14} /></IconBtn><IconBtn label={L('Cerrar el panel', 'Close the panel')} onClick={() => set({ ai: false })}><X size={14} /></IconBtn></header>
+    {tab && drive && drivable(tab) ? <DrivePanel key={tab.id} tab={tab} /> : tab ? <Talk key={tab.item.id} item={tab.item.id} tab={tab.id} name={tab.item.name} /> : <p className="none">{L('Abre una sesión para preguntar sobre ella.', 'Open a session to ask about it.')}</p>}
   </aside>;
 }
 

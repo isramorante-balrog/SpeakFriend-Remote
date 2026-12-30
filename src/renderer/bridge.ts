@@ -115,6 +115,7 @@ const ES: [RegExp, string][] = [
   [/command did not finish in time/, 'El comando no terminó a tiempo.'],
   [/recording has ended/, 'La grabación terminó.'],
   [/shared folder does not exist/, 'Esa carpeta compartida no existe.'],
+  [/^DRIVE_OFF$/, 'Esta conexión no permite que la IA la controle.'], [/^DRIVE_VIEW$/, 'Esta conexión es solo para ver.'], [/^DRIVE_LOST$/, 'La sesión se cerró o dejó de responder.'], [/^DRIVE_MODEL$/, 'Ese modelo no puede controlar un escritorio.'], [/^DRIVE_LIMITS$/, 'Revisa los topes de la tarea.'], [/^DRIVE_CUT$/, 'La respuesta de Claude se cortó. Empieza la tarea otra vez.'],
   [/^AI_OFF$/, 'Esta conexión no permite compartir con la IA.'], [/^AI_BANNED$/, 'La IA está prohibida en esta conexión.'],
   [/^AI_NOKEY$/, 'Falta la clave de API. Ponla en Ajustes, Inteligencia artificial.'], [/^AI_NOMODEL$/, 'Falta elegir el modelo en Ajustes, Inteligencia artificial.'],
   [/^AI_URL$/, 'Esa dirección no sirve. Usa https, o http solo para este equipo o tu red.'], [/^AI_KEY: (.*)$/, 'El servicio no aceptó la clave de API. $1'],
@@ -126,6 +127,7 @@ const ES: [RegExp, string][] = [
   [/Invalid character in the name/, 'El nombre tiene un carácter que no se permite.'],
 ];
 const EN: [RegExp, string][] = [
+  [/^DRIVE_OFF$/, 'This connection does not let the AI control it.'], [/^DRIVE_VIEW$/, 'This connection is view only.'], [/^DRIVE_LOST$/, 'The session closed or stopped answering.'], [/^DRIVE_MODEL$/, 'That model cannot control a desktop.'], [/^DRIVE_LIMITS$/, 'Check the limits of the task.'], [/^DRIVE_CUT$/, 'The answer of Claude was cut. Start the task again.'],
   [/^AI_OFF$/, 'This connection does not allow sharing with the AI.'], [/^AI_BANNED$/, 'The AI is forbidden in this connection.'], [/^AI_NOKEY$/, 'The API key is missing. Add it in Settings, Artificial intelligence.'], [/^AI_NOMODEL$/, 'Choose the model in Settings, Artificial intelligence.'],
   [/^AI_URL$/, 'That address cannot be used. Use https, or http only for this computer or your network.'], [/^AI_KEY: (.*)$/, 'The service did not accept the API key. $1'], [/^AI_LIMIT: (.*)$/, 'The service set a limit: wait a moment or check your balance. $1'],
   [/^AI_MODEL: (.*)$/, 'The service did not find that model. $1'], [/^AI_BUSY: (.*)$/, 'The service is busy or failed. Try again in a moment. $1'], [/^AI_FAILED: (.*)$/, 'The service rejected the request: $1'],

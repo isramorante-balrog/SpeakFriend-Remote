@@ -15,6 +15,7 @@ All your remote connections in one window. Free, open source, no session limits.
 - **Organization:** folders with inherited credentials, tags, favorites, history, `Ctrl+Shift+K` search, snippets with `{{variables}}`
 - **Passwords:** kept in the vault, or read when you connect from 1Password, Bitwarden, KeePassXC, pass or a command of yours
 - **Automation:** commands before connecting and when the session ends, one command on many servers at once, bulk changes
+- **Claude in control:** give it a task and it uses the mouse and keyboard of an RDP or VNC desktop, with your permission, a pause and limits. Off until you allow it in each connection
 - **AI:** ask about what you see: copy for your chat, your Claude, ChatGPT or GitHub Copilot app, or a panel with your key. Off until you allow it in each connection
 - **Records:** recording of terminals and desktops with a player, and activity with durations that exports to CSV
 - **Teams:** encrypted shared lists in a common folder, with permission to edit or only use
@@ -49,7 +50,14 @@ Press the sparkles icon in a session and allow the AI in that connection. With c
 - **From Claude Desktop, ChatGPT, GitHub Copilot or Gemini CLI**, turned on in *Settings*, *Artificial intelligence*. They ask, and you approve each request in SpeakFriend Remote.
 - **In the panel**, with an API key of Claude, OpenAI or Gemini, paid by use with an estimate and a monthly cap, or with a local model (Ollama, LM Studio).
 
-The AI never runs anything: it suggests, and you press Enter. The app hides the secrets it recognises, but no filter recognises them all, so check the text before you send it.
+In terminals the AI never runs anything: it suggests, and you press Enter. The app hides the secrets it recognises, but no filter recognises them all, so check the text before you send it.
+
+## Let Claude control a desktop
+
+In an RDP or VNC session open the AI panel, choose *Control* and allow it in that connection. Write the task, choose whether you approve each step or it goes on alone, and press *Start*. Touching the desktop pauses it. By our own estimate with the prices of December 2026, 20 steps cost about US$0.01 with Haiku 5.5, US$0.23 with Sonnet 5.6 and US$0.46 with Opus 5.6. The Max and Team plans of Claude [include API credits every month](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers), and without a key the Claude Desktop extension does the same with your subscription.
+
+> [!WARNING]
+> Claude can make mistakes, and a text on the screen can try to trick it. Pictures of the whole screen go to Anthropic without hiding secrets. Use an account with just the permissions it needs, try it first on a computer that is not critical, and do not leave it unwatched. More in [SECURITY.md](SECURITY.md).
 
 See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
 
@@ -67,6 +75,7 @@ Get the file for your system from [Releases](https://github.com/isramorante-balr
 - Desktop recordings have no sound. Azure tabs and web consoles cannot be recorded yet.
 - Activity is kept in the vault of each person; there is no central audit for teams.
 - The AI was tested with simulated services, and with the official Codex, GitHub Copilot, Gemini and Claude Code programs only up to registering the extension. It still needs a test with real accounts.
+- Desktop control was tested with xrdp and VNC servers and a simulated Claude. A test with the real Claude and with Windows is still missing. With xrdp 0.9 typed accents do not arrive, but pasted ones do.
 - The Copilot app from Microsoft cannot connect to programs on your computer, so use *Copy* with it.
 - Using every monitor works in the app, not in the browser.
 

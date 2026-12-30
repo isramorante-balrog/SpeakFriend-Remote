@@ -34,7 +34,9 @@ const AutoRecord = ({ o, opt }: Part) => { const all = useStore(s => s.doc!.sett
 function AllowAi({ v, opt }: { v: Item; opt: Part['opt'] }) {
   const items = useStore(s => s.doc!.items), above = (id: string | null, n = 0): Item | undefined => { const f = id && n < 50 ? items.find(i => i.id === id) : undefined; return f && (f.options.aiOff ? f : above(f.parentId, n + 1)); };
   const ban = above(v.parentId);
-  return <Check label={L('Permitir compartir esta sesión con la IA', 'Allow sharing this session with the AI')} hint={ban ? L(`No tiene efecto: la carpeta "${ban.name}" la prohíbe.`, `No effect: the folder "${ban.name}" forbids it.`) : L('Nada sale hasta que tú lo pidas. Confirma que tu cliente lo permite.', 'Nothing leaves until you ask for it. Make sure your client allows it.')} value={!!v.options.ai} onChange={x => opt({ ai: x || undefined })} />;
+  const desk = v.protocol === 'rdp' || v.protocol === 'vnc';
+  return <><Check label={L('Permitir compartir esta sesión con la IA', 'Allow sharing this session with the AI')} hint={ban ? L(`No tiene efecto: la carpeta "${ban.name}" la prohíbe.`, `No effect: the folder "${ban.name}" forbids it.`) : L('Nada sale hasta que tú lo pidas. Confirma que tu cliente lo permite.', 'Nothing leaves until you ask for it. Make sure your client allows it.')} value={!!v.options.ai} onChange={x => opt({ ai: x || undefined })} />
+    {desk && <Check label={L('Permitir que Claude controle este escritorio', 'Allow Claude to control this desktop')} hint={L('Solo en las tareas que tú empieces. Ve la pantalla y usa el ratón y el teclado.', 'Only in tasks you start. It sees the screen and uses the mouse and keyboard.')} value={!!v.options.aiDrive} onChange={x => opt({ aiDrive: x || undefined })} />}</>;
 }
 
 const AMAZON = 's3.amazonaws.com';

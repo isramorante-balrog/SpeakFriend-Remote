@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
-import type { AiAttach, Doc, Handoff, Item, PromptReq, Protocol, TransferState, TunnelState, UpdateState, VaultStatus } from '../shared/types.ts';
+import type { AiAttach, Doc, DriveCall, DriveDone, DriveView, Handoff, Item, PromptReq, Protocol, TransferState, TunnelState, UpdateState, VaultStatus } from '../shared/types.ts';
 import { PROTOCOLS, uid } from '../shared/types.ts';
+import { Driver, type Hands } from './views/drive.ts';
 import { call, explain, inBrowser, L, on, quick, setLang } from './bridge.ts';
 
 export type TabState = 'connecting' | 'open' | 'closed' | 'error';
@@ -26,10 +27,12 @@ export interface State {
   transfers: TransferState[]; tunnels: Record<string, TunnelState>; probe: Record<string, number>;
   update: UpdateState; broadcast: boolean; sidebar: boolean; zen: boolean;
   ai: boolean; drafts: Record<string, AiDraft>;
+  /** Tasks on a desktop, by tab. */
+  pilots: Record<string, { run: string; view: DriveView }>; /** The panel asks, or drives. */ drive: boolean;
 }
 let state: State = {
   vault: null, doc: null, tabs: [], layout: 'one', slots: [null], focus: 0, modals: [], prompts: [], toasts: [], transfers: [], tunnels: {}, probe: {},
-  update: { status: 'idle' }, broadcast: false, sidebar: true, zen: false, ai: false, drafts: {},
+  update: { status: 'idle' }, broadcast: false, sidebar: true, zen: false, ai: false, drafts: {}, pilots: {}, drive: false,
 };
 const subs = new Set<() => void>();
 export const get = (): State => state;
@@ -101,6 +104,7 @@ export async function closeTab(id: string, force = false): Promise<void> {
   const slots = state.slots.map(s => s === id ? null : s);
   const hidden = tabs.filter(x => !slots.includes(x.id));
   if (state.slots.includes(id)) { const next = hidden.length ? (hidden.find(x => tabs.indexOf(x) >= at) ?? hidden.at(-1)!) : null; slots[state.slots.indexOf(id)] = next?.id ?? null; }
+  forgetPilot(id);
   set({ tabs, slots });
 }
 export async function closeOthers(id: string | null): Promise<void> {
@@ -138,7 +142,7 @@ export const inputs = new Map<string, (d: string) => void>();
 
 /* ---------- the AI panel ---------- */
 /** Sessions register how to read what is on the screen, and terminals also how to write a command without running it. */
-export const eyes = new Map<string, { look?: () => Promise<{ text?: AiAttach; image?: AiImage }>; insert?: (text: string) => Promise<boolean> }>();
+export const eyes = new Map<string, { look?: () => Promise<{ text?: AiAttach; image?: AiImage }>; insert?: (text: string) => Promise<boolean>; hands?: () => Hands | undefined }>();
 export const draft = (id: string, p: Partial<AiDraft>): void => set({ drafts: { ...state.drafts, [id]: { ...NO_DRAFT, ...state.drafts[id], ...p } } });
 export const ATTACH_MAX = 50000;
 /** Adds something to the question. Nothing leaves until the person sends it. */
@@ -154,7 +158,30 @@ export async function askAi(tab: Tab): Promise<void> {
   const place = await call('ai:place', tab.item.id);
   // Looks before the panel opens and the session changes size.
   if (place.allowed === 'yes') { const x = await eyes.get(tab.id)?.look?.(); if (x) await attachAi(tab.item.id, x); }
-  set({ ai: true });
+  set({ ai: true, drive: false });
+}
+
+/* ---------- Claude on a desktop ---------- */
+const drivers = new Map<string, Driver>();
+export const pausePilot = (tab: string, on: boolean): void => { const p = state.pilots[tab]; if (p) call('pilot:pause', p.run, on).catch(fail); };
+export function forgetPilot(tab: string): void {
+  const p = state.pilots[tab];
+  if (!p) return;
+  drivers.get(p.run)?.release(); drivers.delete(p.run);
+  call('pilot:drop', p.run).catch(() => {});
+  set({ pilots: Object.fromEntries(Object.entries(state.pilots).filter(([k]) => k !== tab)) });
+}
+/** Set at once when the person touches the desktop, without waiting for the answer of the app. */
+export const touched = new Set<string>();
+async function hand(run: string, seq: number, c: DriveCall): Promise<void> {
+  const tab = Object.keys(state.pilots).find(k => state.pilots[k]!.run === run), h = tab && state.tabs.some(t => t.id === tab && t.state === 'open') ? eyes.get(tab)?.hands : undefined;
+  let r: DriveDone = { gone: true };
+  if (tab && h?.()) {
+    let d = drivers.get(run);
+    if (!d) { const live = (): Hands => h()!; d = new Driver(new Proxy({} as Hands, { get: (_t, k) => live()[k as keyof Hands] }), () => touched.has(tab) || state.pilots[tab]?.run !== run || !['working', 'waiting'].includes(state.pilots[tab].view.status)); drivers.set(run, d); }
+    r = await d.do(c).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
+  }
+  await call('pilot:did', run, seq, r);
 }
 
 /* ---------- moving between the app window and the browser ---------- */
@@ -167,6 +194,7 @@ function unpack(h: Handoff | null): void {
 /** Reopens every session on the other side and closes it here. */
 export async function moveOver(): Promise<void> {
   await call(inBrowser ? 'web:leave' : 'web:open', packed());
+  for (const id of Object.keys(state.pilots)) forgetPilot(id);
   set({ tabs: [], slots: Array.from({ length: SLOTS[state.layout] }, () => null), focus: 0, modals: [] });
 }
 if (inBrowser) {
@@ -188,7 +216,17 @@ export function start(): void {
   on('tunnel', t => set({ tunnels: { ...state.tunnels, [t.id]: t } }));
   on('transfer', t => { const i = state.transfers.findIndex(x => x.id === t.id); set({ transfers: i < 0 ? [t, ...state.transfers].slice(0, 300) : state.transfers.map(x => x.id === t.id ? t : x) }); });
   on('ai', (run, text) => { const e = Object.entries(state.drafts).find(([, d]) => d.run === run); if (e) draft(e[0], { live: e[1].live + text }); });
-  on('locked', () => { set({ ai: false, drafts: {}, doc: null, tabs: [], slots: Array.from({ length: SLOTS[state.layout] }, () => null), focus: 0, modals: [], prompts: [], transfers: [], tunnels: {}, probe: {}, broadcast: false }); void call('vault:status').then(vault => set({ vault })); });
+  on('pilot', (run, view) => {
+    const was = state.pilots[view.tab];
+    if ((!view.paused && was?.view.paused) || view.status === 'waiting') touched.delete(view.tab);
+    if (!state.tabs.some(t => t.id === view.tab)) return;
+    if (view.status !== 'working' && view.status !== 'waiting') { drivers.get(run)?.release(); drivers.delete(run); touched.delete(view.tab); }
+    set({ pilots: { ...state.pilots, [view.tab]: { run, view } } });
+    const t = state.tabs.find(x => x.id === view.tab)!, seen = state.ai && state.drive && state.slots[state.focus] === t.id;
+    if (view.ask && !was?.view.ask && !seen) toast(L(`Claude espera tu respuesta en "${t.item.name}"`, `Claude waits for your answer in "${t.item.name}"`));
+  });
+  on('pilot:do', (run, seq, c) => { hand(run, seq, c).catch(fail); });
+  on('locked', () => { drivers.clear(); touched.clear(); set({ ai: false, pilots: {}, drafts: {}, doc: null, tabs: [], slots: Array.from({ length: SLOTS[state.layout] }, () => null), focus: 0, modals: [], prompts: [], transfers: [], tunnels: {}, probe: {}, broadcast: false }); void call('vault:status').then(vault => set({ vault })); });
   void boot();
 }
 export async function boot(): Promise<void> {

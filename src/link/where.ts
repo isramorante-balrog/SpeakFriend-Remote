@@ -1,9 +1,10 @@
 import os from 'node:os';
 import path from 'node:path';
+import type { DriveCall } from '../shared/types.ts';
 
 /** One line of JSON each way, over a local socket or named pipe that only this user can reach. */
 export interface LinkFile { on: true; at?: string; token?: string }
-export interface LinkAsk { token: string; do: 'list' | 'read' | 'suggest'; who: string; session?: string; text?: string }
+export interface LinkAsk { token: string; do: 'list' | 'read' | 'suggest' | 'control' | 'act' | 'finish'; who: string; session?: string; text?: string; calls?: DriveCall[] }
 export interface LinkAnswer { text: string; error?: boolean; image?: { data: string; type: string } }
 
 export const LINK_FILE = 'ai-link.json';

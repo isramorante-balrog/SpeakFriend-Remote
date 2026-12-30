@@ -19,6 +19,7 @@
 | **Organización** | Carpetas que heredan acceso, etiquetas, favoritos, historial, búsqueda con `Ctrl+Shift+K`, comandos guardados con `{{variables}}` |
 | **Contraseñas** | Guardadas en la bóveda, o leídas al conectar desde 1Password, Bitwarden, KeePassXC, pass o un comando tuyo |
 | **Automatizar** | Comandos antes de conectar y al terminar, un comando en muchos servidores a la vez, cambios en grupo |
+| **Claude controla** | Dale una tarea y usa el ratón y el teclado de un escritorio RDP o VNC, con tu permiso, pausa y tope. Apagado hasta que lo permites en cada conexión |
 | **IA** | Pregunta sobre lo que ves: copiar para tu chat, tu aplicación de Claude, ChatGPT o GitHub Copilot, o un panel con tu clave. Apagada hasta que la permites en cada conexión |
 | **Registro** | Grabación de terminales y escritorios con reproductor, y actividad con duración que se exporta a CSV |
 | **Equipos** | Listas compartidas cifradas en una carpeta común, con permisos de editar o solo usar |
@@ -65,7 +66,22 @@ Pulsa el icono de las chispas en una sesión y permite la IA en esa conexión. C
 | Panel de la aplicación | Clave de API de Claude, OpenAI o Gemini | Por uso, con estimado y tope |
 | Panel con un modelo local | Ollama o LM Studio | Ninguno |
 
-La IA nunca ejecuta nada: propone, y tú pulsas Enter. La aplicación tapa las claves que reconoce, pero ningún filtro las reconoce todas, así que revisa el texto antes de enviarlo. Los pasos están en el [runbook](docs/RUNBOOK.md#fase-2l-preguntar-a-la-ia).
+En las terminales la IA nunca ejecuta nada: propone, y tú pulsas Enter. La aplicación tapa las claves que reconoce, pero ningún filtro las reconoce todas, así que revisa el texto antes de enviarlo. Los pasos están en el [runbook](docs/RUNBOOK.md#fase-2l-preguntar-a-la-ia).
+
+## Dejar que Claude controle un escritorio
+
+En una sesión RDP o VNC abre el panel de IA, elige *Controlar* y permítelo en esa conexión. Escribe la tarea, elige si apruebas cada paso o si sigue solo, y pulsa *Empezar*. Tocar el escritorio lo pone en pausa.
+
+| Modelo | 20 pasos | 40 pasos |
+|---|---|---|
+| Haiku 5.5 | US$0.01 | US$0.04 |
+| Sonnet 5.6 | US$0.23 | US$0.53 |
+| Opus 5.6 | US$0.46 | US$1.06 |
+
+Son cálculos con los precios de diciembre de 2026, no mediciones. Los planes Max y Team de Claude [incluyen créditos de API cada mes](https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers). Sin clave, la extensión de Claude Desktop hace lo mismo con tu suscripción.
+
+> [!WARNING]
+> Claude puede equivocarse, y un texto en la pantalla puede intentar engañarlo. Las capturas de la pantalla completa van a Anthropic sin tapar claves. Usa una cuenta con los permisos justos, prueba primero en un equipo que no sea crítico y no lo dejes sin vigilar. Más en [SECURITY.md](SECURITY.md).
 
 Consulta los cambios de cada versión en [CHANGELOG.md](CHANGELOG.md).
 
@@ -109,6 +125,7 @@ Datos de las ediciones gratuitas, consultados en diciembre de 2026.
 - Las grabaciones de escritorio no llevan sonido. Las de Azure y consolas web no existen todavía.
 - La actividad se guarda en la bóveda de cada persona; no hay auditoría central para equipos.
 - La IA se ha probado con servicios simulados y con los programas oficiales de Codex, GitHub Copilot, Gemini y Claude Code solo hasta el registro. Falta probarla con cuentas reales.
+- El control de escritorios se ha probado con xrdp y servidores VNC y un Claude simulado. Falta probarlo con Claude real y con Windows. Con xrdp 0.9 no llegan los acentos al teclear, pero sí al pegar.
 - La aplicación Copilot de Microsoft no permite conectar programas de tu equipo, así que con ella se usa *Copiar*.
 - Usar todos los monitores funciona en la aplicación, no en el navegador.
 

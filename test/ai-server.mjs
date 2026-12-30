@@ -2,7 +2,7 @@
 import { createServer } from 'node:http';
 
 export async function aiServer() {
-  const seen = [], say = { text: '', chunks: 4, delay: 0, status: 0, stop: '' };
+  const seen = [], say = { text: '', chunks: 4, delay: 0, status: 0, stop: '', /** Turns of a task on a desktop: each one is a list of blocks. */ turns: [] };
   const server = createServer((q, r) => {
     let body = '';
     q.on('data', d => { body += d; }).on('end', async () => {
@@ -20,6 +20,17 @@ export async function aiServer() {
       if (url.includes('/claude/')) {
         const e = o => out(o, o.type);
         await e({ type: 'message_start', message: { id: 'm', type: 'message', role: 'assistant', model: j.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1, cache_read_input_tokens: 50, cache_creation_input_tokens: 0 } } });
+        if (j.tools) {
+          const blocks = say.turns.shift() ?? [{ type: 'text', text: 'Listo.' }];
+          for (const [index, b] of blocks.entries()) {
+            await e({ type: 'content_block_start', index, content_block: b.type === 'tool_use' ? { id: `t${seen.length}_${index}`, ...b, input: {} } : b.type === 'thinking' ? { ...b, thinking: '', signature: '' } : { type: 'text', text: '' } });
+            await e({ type: 'content_block_delta', index, delta: b.type === 'tool_use' ? { type: 'input_json_delta', partial_json: JSON.stringify(b.input) } : b.type === 'thinking' ? { type: 'thinking_delta', thinking: b.thinking } : { type: 'text_delta', text: b.text } });
+            if (b.type === 'thinking') await e({ type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: 'sig' } });
+            await e({ type: 'content_block_stop', index });
+          }
+          await e({ type: 'message_delta', delta: { stop_reason: say.stop || (blocks.some(b => b.type === 'tool_use') ? 'tool_use' : 'end_turn'), stop_sequence: null }, usage: { output_tokens: 200 } });
+          await e({ type: 'message_stop' }); r.end(); return;
+        }
         await e({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } });
         for (const p of parts) await e({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } });
         await e({ type: 'content_block_stop', index: 0 });
@@ -46,3 +57,6 @@ export async function aiServer() {
   await new Promise(ok => server.listen(0, '127.0.0.1', ok));
   return { url: `http://127.0.0.1:${server.address().port}`, seen, say, close: () => { server.closeAllConnections(); server.close(); } };
 }
+/** A call to the computer tool, and to one of the tools of the app. */
+export const use = (name, input = {}) => ({ type: 'tool_use', name, toolset_name: 'computer', input });
+export const own = (name, input = {}) => ({ type: 'tool_use', name, input });

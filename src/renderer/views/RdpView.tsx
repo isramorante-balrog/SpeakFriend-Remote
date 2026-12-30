@@ -6,6 +6,7 @@ import type { DriveRequest, SharedDrive } from '../../shared/types.ts';
 import { bytes, call, inBrowser, L } from '../bridge.ts';
 import { fail, patchTab, reconnect, set, toast, type Tab } from '../store.ts';
 import { IconBtn, menu } from '../ui/kit.tsx';
+import type { Hands } from './drive.ts';
 import { DesktopBar, SessionCover } from './DesktopBar.tsx';
 import { dropped, type Offer } from './dropped.ts';
 import { useKeep } from './keep.tsx';
@@ -42,6 +43,7 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
   const speaker = useRef<Speaker>(null), last = useRef({ x: 0, y: 0, at: 0, buttons: 0 });
   const [shared, setShared] = useState<SharedDrive[]>([]), [muted, setMuted] = useState(false);
   const mic = useRef<Mic>(null), [hears, setHears] = useState(false), [hush, setHush] = useState(false), [multi, setMulti] = useState<Wall | null>(null);
+  const copied = useRef({ n: 0, text: '' });
   const drives = useRef(new Map<number, SharedDrive>());
   const push = useRef<(force?: boolean) => Promise<boolean>>(() => Promise.resolve(false));
   const scaleRef = useRef(scale); scaleRef.current = scale;
@@ -148,6 +150,7 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
         const v: { text?: string; html?: string; image?: Uint8Array } = {};
         for (const i of d.items()) { const m = i.mimeType(), x: unknown = i.value(); if (m === 'text/plain') v.text = String(x); else if (m === 'text/html') v.html = String(x); else if (m === 'image/png') v.image = new Uint8Array(x as Uint8Array); }
         if (!v.text && !v.html && !v.image) return;
+        if (v.text) copied.current = { n: copied.current.n + 1, text: v.text };
         files.clear(); setRemote([]);
         call('clip:put', v).then(x => { stamp.current = x; }, () => {});
       });
@@ -306,12 +309,22 @@ export function RdpView({ tab, visible, focused }: { tab: Tab; visible: boolean;
     for (const dx of [x ? -1 : 1, 0]) { const tx = new InputTransaction(); tx.addEvent(DeviceEvent.mouseMove(x + dx, y)); try { s.applyInputs(tx); } catch { /* closing */ } }
   });
 
+  const hands: Hands = {
+    canvas: () => canvas.current,
+    move: (x, y) => { last.current = { ...last.current, x, y, at: Date.now() }; send(DeviceEvent.mouseMove(x, y)); },
+    button: (n, down, x, y) => send(DeviceEvent.mouseMove(x, y), down ? DeviceEvent.mouseButtonPressed(n) : DeviceEvent.mouseButtonReleased(n)),
+    wheel: (v, up) => send(DeviceEvent.wheelRotations(v, up ? 120 : -120, 0)),
+    key: (c, _s, down) => send(down ? DeviceEvent.keyPressed(SCAN[c]!) : DeviceEvent.keyReleased(SCAN[c]!)),
+    char: c => send(DeviceEvent.unicodePressed(c), DeviceEvent.unicodeReleased(c)),
+    // Goes straight to the remote computer: the clipboard of this one keeps what the person had.
+    ...(o.clipboard !== false ? { put: async (t: string) => { const d = new ClipboardData(); d.addText('text/plain', t); await ses.current?.onClipboardPaste(d); }, copied: () => copied.current } : {}),
+  };
   const toggleWall = (on: boolean) => { patchTab(tab.id, { wall: on }); reconnect(tab.id); };
   const mine = multi?.regions.find(r => r.here);
   return <div className={`desk ${multi ? 'multi' : scale}`} ref={box} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); dropped(e.dataTransfer).then(l => offer.current(l), fail); }}>
     <canvas ref={canvas} tabIndex={0} style={multi && mine ? { left: -mine.x / multi.density, top: -mine.y / multi.density, width: multi.width / multi.density, height: multi.height / multi.density } : undefined} aria-label={tab.item.name} />
     <SessionCover tab={tab} native />
-    {tab.state === 'open' && <DesktopBar tab={tab} wall={multi ? () => toggleWall(false) : undefined} scale={scale} setScale={setScale} shot={canvas} keys={[
+    {tab.state === 'open' && <DesktopBar tab={tab} hands={hands} wall={multi ? () => toggleWall(false) : undefined} scale={scale} setScale={setScale} shot={canvas} keys={[
       { label: 'Ctrl+Alt+Supr', run: () => chord('ControlLeft', 'AltLeft', 'Delete') }, { label: L('Tecla Windows', 'Windows key'), run: () => chord('MetaLeft') },
       { label: 'Alt+Tab', run: () => chord('AltLeft', 'Tab') }, { label: L('Administrador de tareas', 'Task Manager'), run: () => chord('ControlLeft', 'ShiftLeft', 'Escape') }, { label: 'Win+R', run: () => chord('MetaLeft', 'KeyR') }]}>
       <IconBtn label={shared.length ? L('Carpetas compartidas', 'Shared folders') : L('Compartir una carpeta', 'Share a folder')} on={shared.length > 0} onClick={e => menu(e, [{ label: L('Compartir una carpeta…', 'Share a folder…'), run: () => { share(false).catch(fail); } }, { label: L('Compartir solo para leer…', 'Share as read only…'), run: () => { share(true).catch(fail); } }, ...(shared.length ? [{ label: '', sep: true }] : []), ...shared.map(d => ({ label: L(`Dejar de compartir "${d.name}"`, `Stop sharing "${d.name}"`), run: () => unshare(d) }))])}><HardDrive size={15} /></IconBtn>

@@ -6,7 +6,7 @@ import { crc32, deflateRawSync } from 'node:zlib';
 export const manifest = version => ({
   manifest_version: '0.3', name: 'speakfriend-remote', display_name: 'SpeakFriend Remote', version,
   description: 'Shows Claude the remote sessions you choose, one by one, with your approval.',
-  long_description: 'Connects Claude with SpeakFriend Remote on this computer. Claude can list the sessions you allow, ask to read one, and suggest a command. You see and approve each request in SpeakFriend Remote, known keys and passwords are hidden, and nothing runs until you press Enter.\n\nIt needs SpeakFriend Remote open and unlocked, with "Claude Desktop and other apps" turned on in Settings, Artificial intelligence.',
+  long_description: 'Connects Claude with SpeakFriend Remote on this computer. Claude can list the sessions you allow, ask to read one, suggest a command, and use the mouse and keyboard of a desktop for one task. You approve it in SpeakFriend Remote, where you can also pause or stop it. In terminals nothing runs until you press Enter. Known keys and passwords are hidden in text, but not in pictures.\n\nIt needs SpeakFriend Remote open and unlocked, with "Claude Desktop and other apps" turned on in Settings, Artificial intelligence.',
   author: { name: 'isramorante-balrog', url: 'https://github.com/isramorante-balrog' },
   repository: { type: 'git', url: 'https://github.com/isramorante-balrog/SpeakFriend-Remote.git' }, homepage: 'https://github.com/isramorante-balrog/SpeakFriend-Remote',
   icon: 'icon.png', license: 'MIT', keywords: ['ssh', 'rdp', 'vnc', 'remote', 'terminal'],
@@ -15,6 +15,9 @@ export const manifest = version => ({
     { name: 'list_sessions', description: 'Lists the open sessions you allow' },
     { name: 'read_session', description: 'Asks you to share what a session shows' },
     { name: 'suggest_command', description: 'Offers a command, typed without running it' },
+    { name: 'start_control', description: 'Asks to use one desktop for one task' },
+    { name: 'control', description: 'Uses the mouse, the keyboard and the clipboard of that desktop' },
+    { name: 'finish_control', description: 'Gives the desktop back' },
   ],
   compatibility: { platforms: ['darwin', 'win32', 'linux'], runtimes: { node: '>=20' } },
 });

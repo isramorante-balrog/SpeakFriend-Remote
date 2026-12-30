@@ -1,5 +1,21 @@
 # Cambios / Changelog
 
+## 1.7.0
+
+**Español**
+- **Claude puede controlar tus escritorios RDP y VNC.** Le das una tarea en el panel, pestaña *Controlar*, y ve la pantalla, mueve el ratón y escribe hasta terminarla. Usa tu clave de API de Claude, o tu suscripción desde la extensión de Claude Desktop.
+- **Cambia lo que prometía la 1.6.0.** Hasta ahora la IA no podía ejecutar nada. Sigue siendo así en las terminales. En un escritorio puede actuar, solo si lo permites en esa conexión y solo en las tareas que tú empiezas o apruebas.
+- **Tú decides cuánto.** Apruebas cada paso, con marcas en la pantalla donde hará clic, o lo dejas seguir solo. En los dos casos los scripts se leen y aprueban enteros antes de pasar al equipo, y las contraseñas las escribes tú.
+- **Pausa y tope.** Tocar el escritorio lo pone en pausa al momento, y *Detener* lo termina. Cada tarea tiene un tope de pasos, minutos y dólares, y todo queda en *Actividad* y en las conversaciones.
+- **Lo que debes saber.** Las capturas de la pantalla completa van a Anthropic y en ellas no se tapan claves. Claude puede equivocarse, y el aviso antes de una acción delicada no es una garantía: usa una cuenta con los permisos justos y vigílalo.
+
+**English**
+- **Claude can control your RDP and VNC desktops.** You give it a task in the panel, under *Control*, and it sees the screen, moves the mouse and types until it is done. It uses your Claude API key, or your subscription through the Claude Desktop extension.
+- **This changes what 1.6.0 promised.** Until now the AI could not run anything. That is still so in terminals. On a desktop it can act, only if you allow it in that connection and only in tasks you start or approve.
+- **You decide how much.** Approve each step, with marks on the screen where it will click, or let it go on alone. Either way, scripts are read and approved whole before they reach the computer, and you type the passwords.
+- **Pause and limits.** Touching the desktop pauses it at once, and *Stop* ends it. Each task has a limit of steps, minutes and dollars, and everything stays in *Activity* and in the conversations.
+- **What you should know.** Pictures of the whole screen go to Anthropic, and secrets are not hidden in them. Claude can make mistakes, and the warning before a delicate action is not a guarantee: use an account with just the permissions it needs, and watch it.
+
 ## 1.6.0
 
 **Español**

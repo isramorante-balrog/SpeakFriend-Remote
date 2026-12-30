@@ -59,6 +59,8 @@ export class Assistant {
     return d.items.some(i => i.id === id) ? permission(d, this.d.find(id)) : { allowed: 'unsaved' };
   }
   private guard(id: string): void { const a = this.allowed(id).allowed; if (a !== 'yes') throw new Error(a === 'banned' ? 'AI_BANNED' : 'AI_OFF'); }
+  /** Whether Claude may use the desktop of this connection, which is a permission of its own. */
+  drives(id: string): AiPlace['allowed'] { const d = this.d.doc(), i = d.items.find(x => x.id === id); if (!i) return 'unsaved'; return permission(d, i).allowed === 'banned' ? 'banned' : i.options.aiDrive ? 'yes' : 'off'; }
   /** A connection sees its own conversations and those of its project, and no others. */
   private scopes(id: string): string[] { const p = projectOf(this.d.doc(), id); return [...(p ? [`project:${p.id}`] : []), `item:${id}`]; }
 
@@ -75,7 +77,7 @@ export class Assistant {
   chat(id: string): AiChat { const c = this.d.doc().chats.find(x => x.id === id); if (!c) throw new Error('AI_GONE'); return c; }
   place(id: string): AiPlace {
     const s = this.scopes(id);
-    return { ...this.allowed(id), project: projectOf(this.d.doc(), id)?.id, chats: this.d.doc().chats.filter(c => s.includes(c.scope)).map(c => this.info(c)).sort((a, b) => b.updatedAt - a.updatedAt) };
+    return { ...this.allowed(id), drive: this.drives(id), project: projectOf(this.d.doc(), id)?.id, chats: this.d.doc().chats.filter(c => s.includes(c.scope)).map(c => this.info(c)).sort((a, b) => b.updatedAt - a.updatedAt) };
   }
   forget(ids: string[]): void {
     const d = this.d.doc(), now = Date.now();
@@ -150,7 +152,9 @@ export class Assistant {
   }
 
   private month(): { month: string; usd: number } { const a = this.d.doc().ai, month = new Date().toISOString().slice(0, 7); if (a.spent.month !== month) a.spent = { month, usd: 0 }; return a.spent; }
-  private spend(usd: number | undefined): void { if (usd) this.month().usd += usd; }
+  /** Whether one more request would pass the monthly cap. */
+  over(usd: number): boolean { const { cap } = this.d.doc().ai; return cap > 0 && this.month().usd + usd > cap; }
+  spend(usd: number | undefined): void { if (usd) this.month().usd += usd; }
 
   /** Replaces the old part by a summary, so that a long conversation does not cost more with each question. */
   private async shrink(r: Ready, signal: AbortSignal): Promise<void> {

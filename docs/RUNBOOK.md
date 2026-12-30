@@ -12,7 +12,7 @@ Todos los comandos son para **PowerShell 7 (`pwsh`)** y funcionan en Windows, ma
 | [6](#fase-6-publicar-una-versión) | Publicar una versión | **Sí** |
 | [7](#fase-7-retirar-una-versión) | Retirar una versión | **Sí, borra** |
 
-Para usar la aplicación bastan las fases 1 a 3. El uso desde el navegador está en [2B](#fase-2b-usarla-desde-el-navegador), Azure en [2D](#fase-2d-azure-virtual-desktop) y las carpetas compartidas, el portapapeles y *Mantener activa* en [2E](#fase-2e-carpetas-portapapeles-y-mantener-activa). Lo nuevo de 1.6.0: [preguntar a la IA](#fase-2l-preguntar-a-la-ia). De 1.5.0: [RD Gateway, micrófono, impresora y monitores](#fase-2f-rd-gateway-micrófono-impresora-y-monitores), [gestores de contraseñas](#fase-2g-gestores-de-contraseñas), [comandos y acciones en grupo](#fase-2h-comandos-y-acciones-en-grupo), [grabaciones](#fase-2i-grabaciones-y-actividad), [listas compartidas](#fase-2j-listas-compartidas) y [consola serie, S3 y carpetas de Windows](#fase-2k-consola-serie-s3-y-carpetas-de-windows).
+Para usar la aplicación bastan las fases 1 a 3. El uso desde el navegador está en [2B](#fase-2b-usarla-desde-el-navegador), Azure en [2D](#fase-2d-azure-virtual-desktop) y las carpetas compartidas, el portapapeles y *Mantener activa* en [2E](#fase-2e-carpetas-portapapeles-y-mantener-activa). Lo nuevo de 1.7.0: [Claude controla un escritorio](#fase-2m-claude-controla-un-escritorio). De 1.6.0: [preguntar a la IA](#fase-2l-preguntar-a-la-ia). De 1.5.0: [RD Gateway, micrófono, impresora y monitores](#fase-2f-rd-gateway-micrófono-impresora-y-monitores), [gestores de contraseñas](#fase-2g-gestores-de-contraseñas), [comandos y acciones en grupo](#fase-2h-comandos-y-acciones-en-grupo), [grabaciones](#fase-2i-grabaciones-y-actividad), [listas compartidas](#fase-2j-listas-compartidas) y [consola serie, S3 y carpetas de Windows](#fase-2k-consola-serie-s3-y-carpetas-de-windows).
 
 ## Fase 1. Descargar, verificar e instalar
 
@@ -30,7 +30,7 @@ Resultado esperado: `✓ Logged in to github.com account <tu usuario>`. Si no ap
 
 ```powershell
 $Repo   = 'isramorante-balrog/SpeakFriend-Remote'
-$Tag    = 'v1.6.0'
+$Tag    = 'v1.7.0'
 $Folder = Join-Path $HOME 'Downloads' "speakfriend-remote-$Tag"
 New-Item -ItemType Directory -Path $Folder -Force | Out-Null
 gh release download $Tag --repo $Repo --pattern '*win-x64.exe' --pattern 'SHA256SUMS.txt' --dir $Folder
@@ -149,7 +149,7 @@ $Repo = 'isramorante-balrog/SpeakFriend-Remote'
 (Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest").tag_name
 ```
 
-`-Uri` es la misma dirección que consulta la aplicación. Resultado esperado: `v1.6.0` o posterior.
+`-Uri` es la misma dirección que consulta la aplicación. Resultado esperado: `v1.7.0` o posterior.
 
 **2C.2 Instalar.** Pulsa *Actualizar* en la barra superior y lee las novedades.
 
@@ -418,6 +418,65 @@ Ejecuta solo la línea de la aplicación que uses. Resultado esperado: un mensaj
 
 **2L.4 Quitarlo.** Desmarca la casilla: la conexión se cierra al momento y `Test-Path $Link` devuelve `False`. Después quita el registro de la otra aplicación, por ejemplo con `codex mcp remove speakfriend`. Las conversaciones se borran en *Conversaciones y proyectos*.
 
+## Fase 2M. Claude controla un escritorio
+
+Orden: preparar una cuenta con pocos permisos, probar una tarea que solo lee, revisar lo que hizo, y solo después dejar que cambie algo. Con equipos de clientes, pregunta antes si lo permiten: las capturas de la pantalla completa van a Anthropic.
+
+**2M.1 Conseguir la clave.** Crea una en la consola de Claude y pégala en *Ajustes*, *Inteligencia artificial*. Si tienes el plan Max o Team, reclama antes los créditos de API en claude.ai, *Settings*, *Billing*. Comprueba la clave sin gastar:
+
+```powershell
+$Key = Read-Host 'Clave de API' -MaskInput
+(Invoke-RestMethod -Uri 'https://api.anthropic.com/v1/models?limit=100' -Headers @{ 'x-api-key' = $Key; 'anthropic-version' = '2023-06-01' }).data.id
+Remove-Variable Key
+```
+
+| Parámetro | Significado |
+|---|---|
+| `-MaskInput` | No muestra la clave al escribirla ni la deja en el historial |
+| `-Uri` | Lista de modelos de tu cuenta. Consultarla no tiene costo |
+| `-Headers` | La clave y la versión de la API |
+
+Resultado esperado: una lista que incluye `claude-sonnet-5-6`. Un error `401` indica que la clave no sirve.
+
+> **STOP & VERIFY:** confirma que aparece `claude-sonnet-5-6` y que tu cuenta de Anthropic tiene un límite de gasto antes de permitir el control.
+
+**2M.2 Permitir y elegir los topes.** Conéctate con una cuenta que solo tenga los permisos necesarios. Cierra lo que Claude no deba ver. Abre el panel de IA, *Controlar*, *Permitir en esta conexión*. Deja *Apruebo cada paso* la primera vez.
+
+| Opción | Significado |
+|---|---|
+| Modelo | Haiku 5.5 es el más barato, Sonnet 5.6 el equilibrado y Opus 5.6 el más capaz |
+| *Apruebo cada paso* | Nada ocurre hasta que lees las acciones y pulsas *Aprobar* |
+| *Sigue solo* | Solo espera en los scripts y en lo que la app o Claude reconocen como delicado. No es una garantía |
+| Pasos, Minutos, US$ | Al llegar a un tope se detiene y pregunta |
+
+**2M.3 Primera tarea, solo de lectura.** Escribe, por ejemplo: *Abre PowerShell, muestra los usuarios de AD que no entran desde hace 90 días y tráeme la lista. No cambies nada.* Claude propone un script como este, que lees completo antes de aprobarlo:
+
+```powershell
+$Limit = (Get-Date).AddDays(-90)
+Get-ADUser -Filter 'LastLogonDate -lt $Limit' -Properties LastLogonDate |
+  Select-Object SamAccountName, LastLogonDate | ConvertTo-Csv | Set-Clipboard
+```
+
+Resultado esperado: el script se pega, el resultado vuelve como texto y el panel muestra un informe, los pasos y el costo.
+
+> **STOP & VERIFY:** confirma que el script solo tiene comandos `Get-`, `Select-` y `ConvertTo-` antes de pulsar *Aprobar*, y compara el informe con lo que ves en el equipo.
+
+**2M.4 Una tarea que cambia algo.** Pídela en dos partes: primero la prueba con `-WhatIf` y, cuando la hayas revisado, el cambio.
+
+```powershell
+Disable-ADAccount -Identity 'ana' -WhatIf
+```
+
+`-Identity` es la cuenta y `-WhatIf` muestra lo que haría sin hacerlo. Resultado esperado: una línea que empieza con `What if:` y nombra solo esa cuenta.
+
+> **STOP & VERIFY:** confirma que la prueba nombra solo las cuentas esperadas antes de aprobar el mismo comando sin `-WhatIf`.
+
+**2M.5 Pausar y detener.** Haz clic en el escritorio: aparece *En pausa: el equipo es tuyo*. *Continuar* le devuelve el control y mira la pantalla otra vez. *Detener* termina la tarea; lo que ya hizo no se deshace.
+
+**2M.6 Con tu suscripción, sin clave.** Haz el paso 2L.2 y guarda otra vez la extensión, porque la de 1.6.0 no sabe controlar. En Claude Desktop pide: *usa SpeakFriend para abrir el Administrador de servidores en DC01*. La aplicación pregunta antes de empezar y vale para esa tarea. Gasta del límite de tu plan.
+
+**2M.7 Revisar y quitar.** Cada tarea queda en *Actividad* como *Control por IA* y completa en *Conversaciones y proyectos*. Para quitar el permiso, edita la conexión, *Detalles*, y desmarca *Permitir que Claude controle este escritorio*.
+
 ## Fase 3. Respaldar y restaurar
 
 **3.1 Respaldar.** Abre *Importar y exportar*, escribe una contraseña para el respaldo y pulsa *Guardar respaldo*. Comprueba el archivo:
@@ -464,7 +523,7 @@ npm run check
 $LASTEXITCODE
 ```
 
-Resultado esperado: `Test Files 10 passed`, `Tests 73 passed` y `0`.
+Resultado esperado: `Test Files 11 passed`, `Tests 84 passed` y `0`.
 
 **5.2 Aplicación real contra un servidor de prueba**
 
@@ -478,7 +537,7 @@ npm run test:ai      # la IA y la extensión, sin cuentas reales
 $LASTEXITCODE
 ```
 
-Resultado esperado: dieciséis líneas `ok` en la primera prueba, once en la segunda y dieciséis en la tercera, ninguna con `FAIL`, y `0`.
+Resultado esperado: dieciséis líneas `ok` en la primera prueba, once en la segunda y veinticinco en la tercera, ninguna con `FAIL`, y `0`.
 
 ```text
 ok   ask for the host key, sign in and type (393 ms)
@@ -498,7 +557,7 @@ npm run test:packaged -- $Exe.FullName
 
 `npm run dist` usa `--publish never`, así que nunca sube nada. El argumento de `test:packaged` es el ejecutable: en Linux `release/linux-unpacked/rdp-manager-pro`; en macOS con Apple Silicon `release/mac-arm64/SpeakFriend Remote.app/Contents/MacOS/SpeakFriend Remote`.
 
-Resultado esperado: cinco líneas `ok` y `version 1.6.0`.
+Resultado esperado: cinco líneas `ok` y `version 1.7.0`.
 
 **5.3B Probar la actualización automática**
 
@@ -627,6 +686,7 @@ gh release delete "v$Version" --repo $Repo --cleanup-tag
 | `src/main/print.ts`, `src/renderer/views/mic.ts`, `monitors.ts` | Impresora, micrófono y monitores | Fase 2F con un Windows remoto |
 | `src/renderer/views/keep.tsx` | Mantener activa | `npm run test:e2e`, paso *Azure*; `query user` en un Windows remoto |
 | `src/main/ai.ts`, `assistant.ts`, `mask.ts` | Servicios de IA, conversaciones, permisos y claves tapadas | `npx vitest run test/unit/ai.test.ts`; `npm run test:ai` |
+| `src/main/pilot.ts`, `src/renderer/views/drive.ts`, `DrivePanel.tsx` | Tareas de Claude en un escritorio, permisos, topes, ratón y teclado | `npx vitest run test/unit/pilot.test.ts`; `node test/e2e/drive.mjs` |
 | `src/main/link.ts`, `src/link`, `scripts/mcpb.mjs` | Conexión con Claude Desktop, ChatGPT y otras | `npx vitest run test/unit/link.test.ts`; `npm run test:ai` |
 | `engine/` | Motor de RDP compilado | `bash engine/build.sh` lo vuelve a crear; después, `npm run test:e2e` |
 | `src/main/web.ts`, `src/browser` | Acceso desde el navegador | `npm run test:browser` |

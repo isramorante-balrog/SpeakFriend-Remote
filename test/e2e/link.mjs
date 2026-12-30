@@ -5,19 +5,9 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { call, createVault, launch, step } from './driver.mjs';
 import { ssh, typed, web } from './server.mjs';
-import net from 'node:net';
+import { redVnc } from '../vnc.mjs';
 
-/** A VNC server without password that shows one red screen of 64 by 48. */
-const vnc = net.createServer(s => {
-  let step = 0; s.on('error', () => {}); s.write('RFB 003.008\n');
-  s.on('data', b => {
-    if (step === 0) { s.write(Buffer.from([1, 1])); step = 1; }
-    else if (step === 1) { s.write(Buffer.alloc(4)); step = 2; }
-    else if (step === 2) { const h = Buffer.alloc(24); h.writeUInt16BE(64, 0); h.writeUInt16BE(48, 2); h.set([32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16], 4); h.writeUInt32BE(3, 20); s.write(Buffer.concat([h, Buffer.from('red')])); step = 3; }
-    else if (step === 3 && b.includes(Buffer.from([0, 0, 0, 0, 0, 64, 0, 48]))) { step = 4; const r = Buffer.alloc(16); r.writeUInt16BE(1, 2); r.writeUInt16BE(64, 8); r.writeUInt16BE(48, 10); s.write(Buffer.concat([r, Buffer.alloc(64 * 48 * 4, Buffer.from([255, 0, 0, 0]))])); }
-  });
-});
-await new Promise(r => vnc.listen(0, '127.0.0.1', r));
+const vnc = await redVnc();
 
 const { app, page, errors, profile } = await launch();
 page.setDefaultTimeout(15000);
@@ -41,7 +31,7 @@ await step('the extension starts and says it is off', async () => {
   const r = await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-ai', version: '1' } });
   if (r.result?.serverInfo?.name !== 'speakfriend-remote') throw new Error(JSON.stringify(r));
   mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
-  const l = await rpc('tools/list', {}); if (l.result.tools.length !== 3) throw new Error(JSON.stringify(l));
+  const l = await rpc('tools/list', {}); if (l.result.tools.length !== 6) throw new Error(JSON.stringify(l));
   const t = await tool('list_sessions'); if (!t.isError || !/turn on/.test(t.content[0].text)) throw new Error(JSON.stringify(t));
 });
 await step('turned on in Settings, it lists only what is allowed', async () => {
@@ -75,7 +65,7 @@ await step('a command is typed and not run', async () => {
   const t = await screen(); if (!/uptime/.test(t.replace(/\s/g, ''))) throw new Error(t); if (/[\r\n]/.test(typed.join('')) || !typed.length) throw new Error(`it was run: ${JSON.stringify(typed)}`);
 });
 await step('desktops and web pages go as pictures, which can be covered', async () => {
-  await call(page, 'doc:saveItems', [{ ...base, id: 'vnc', name: 'Red desktop', protocol: 'vnc', port: vnc.address().port, username: '', options: { ai: true } }, { ...base, id: 'page', name: 'Router page', protocol: 'web', port: web.address().port, credMode: 'ask', options: { ai: true, url: `http://127.0.0.1:${web.address().port}/` } }]);
+  await call(page, 'doc:saveItems', [{ ...base, id: 'vnc', name: 'Red desktop', protocol: 'vnc', port: vnc.port, username: '', options: { ai: true, aiDrive: true } }, { ...base, id: 'page', name: 'Router page', protocol: 'web', port: web.address().port, credMode: 'ask', options: { ai: true, url: `http://127.0.0.1:${web.address().port}/` } }]);
   const color = r => page.evaluate(async src => { const m = new Image(); m.src = src; await m.decode(); const c = document.createElement('canvas'); c.width = m.width; c.height = m.height; const g = c.getContext('2d'); g.drawImage(m, 0, 0); return [m.width, m.height, ...g.getImageData(5, 5, 1, 1).data, ...g.getImageData(m.width - 5, m.height - 5, 1, 1).data]; }, `data:${r.content[1].mimeType};base64,${r.content[1].data}`);
   for (const x of ['Red desktop', 'Router page']) { await page.locator('.node', { hasText: x }).dblclick(); await page.waitForTimeout(1500); }
   const l = JSON.parse((await tool('list_sessions')).content[0].text).sessions, of = x => l.find(s => s.name === x).id;
@@ -87,12 +77,25 @@ await step('desktops and web pages go as pictures, which can be covered', async 
   p = tool('read_session', { session: of('Router page') }); await dialog.locator('.share img').waitFor(); await shot('link-5-page'); await dialog.locator('.primary').click();
   k = await color(await p); if (k[0] < 300 || k[6] < 250) throw new Error(`page ${k}`);
 });
+await step('a desktop is controlled for one task, with a yes', async () => {
+  const of = JSON.parse((await tool('list_sessions')).content[0].text).sessions.find(s => s.control).id;
+  let p = tool('start_control', { session: of, task: 'Open the menu' }); await dialog.getByText('Open the menu').waitFor(); await page.keyboard.press('Enter');
+  if (!(await p).isError) throw new Error('Enter allowed it');
+  p = tool('start_control', { session: of, task: 'Open the menu' }); await dialog.getByText('Open the menu').waitFor(); await dialog.getByLabel('Permission').selectOption('alone'); await shot('link-6-control'); await dialog.locator('.danger').click();
+  let r = await p; if (r.isError || r.content[1].type !== 'image') throw new Error(JSON.stringify(r).slice(0, 300));
+  vnc.got.pointer.length = vnc.got.keys.length = 0;
+  p = tool('control', { session: of, actions: [{ action: 'left_click', coordinate: [30, 20] }, { action: 'type', text: 'rm -r x' }] });
+  await page.getByRole('alertdialog').waitFor(); await shot('link-7-risky'); await page.getByRole('button', { name: 'No', exact: true }).click();
+  r = await p; if (!/1\. left_click: OK\n2\. type: Not executed/.test(r.content[0].text) || r.content[1]?.type !== 'image') throw new Error(JSON.stringify(r).slice(0, 300));
+  if (!vnc.got.pointer.some(x => x.join() === '1,30,20') || vnc.got.keys.length) throw new Error(JSON.stringify(vnc.got));
+  await page.locator('.driving').getByText('Stop').click(); r = await tool('control', { session: of, actions: [{ action: 'key', text: 'a' }] }); if (!r.isError) throw new Error('it went on after Stop');
+});
 await step('a question that the other app cancels leaves the screen', async () => {
   void tool('read_session', { session: id }); await dialog.locator('textarea').waitFor();
   mcp.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: n } })}\n`); await dialog.waitFor({ state: 'detached' });
 });
 await step('locking closes it', async () => {
-  if ((await call(page, 'log:list')).filter(h => h.action === 'ai').length !== 4) throw new Error('not in the activity');
+  if ((await call(page, 'log:list')).filter(h => h.action === 'ai').length !== 4 || !(await call(page, 'log:list')).some(h => h.action === 'control')) throw new Error('not in the activity');
   await call(page, 'vault:lock'); const r = await tool('list_sessions'); if (!r.isError) throw new Error(JSON.stringify(r));
 });
 if (errors.length) { console.log('FAIL errors in the page:', errors.slice(0, 5)); process.exitCode = 1; }

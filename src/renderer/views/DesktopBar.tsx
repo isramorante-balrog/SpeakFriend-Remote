@@ -1,23 +1,27 @@
-import { useEffect, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { Camera, Expand, Keyboard, LoaderCircle, Maximize, RotateCw, Scan, Shrink } from 'lucide-react';
 import type { ConnOptions } from '../../shared/types.ts';
 import { call, explain, L } from '../bridge.ts';
 import { act, closeTab, eyes, fail, open, reconnect, set, toast, useStore, type Tab } from '../store.ts';
+import type { Hands } from './drive.ts';
+import { DriveVeil } from './DrivePanel.tsx';
 import { AiButton, fromCanvas } from './look.tsx';
 import { KeepButton } from './keep.tsx';
 import { RecordButton } from './record.tsx';
 import { IconBtn, menu, type MenuItem } from '../ui/kit.tsx';
 
 type Scale = NonNullable<ConnOptions['scale']>;
-export function DesktopBar({ tab, scale, setScale, shot, keys, children, wall }: { tab: Tab; scale: Scale; setScale: (s: Scale) => void; shot: RefObject<HTMLElement | null>; keys: MenuItem[]; children?: ReactNode; /** Covers every monitor: leaving full screen means going back to one. */ wall?: () => void }) {
+export function DesktopBar({ tab, scale, setScale, shot, keys, children, wall, hands }: { hands: Hands; tab: Tab; scale: Scale; setScale: (s: Scale) => void; shot: RefObject<HTMLElement | null>; keys: MenuItem[]; children?: ReactNode; /** Covers every monitor: leaving full screen means going back to one. */ wall?: () => void }) {
   const zen = useStore(s => s.zen);
   const canvas = () => shot.current instanceof HTMLCanvasElement ? shot.current : shot.current?.querySelector('canvas');
-  useEffect(() => { eyes.set(tab.id, { look: async () => { const c = canvas(); return c?.width ? { image: await fromCanvas(c) } : {}; } }); return () => { eyes.delete(tab.id); }; }, [tab.id]);
+  const now = useRef(hands); now.current = hands;
+  // Several monitors have windows of their own, where the person could not stop it.
+  useEffect(() => { eyes.set(tab.id, { hands: () => wall || tab.item.options.viewOnly ? undefined : now.current, look: async () => { const c = canvas(); return c?.width ? { image: await fromCanvas(c) } : {}; } }); return () => { eyes.delete(tab.id); }; }, [tab.id, !!wall, tab.item.options.viewOnly]);
   const snap = () => {
     const c = canvas();
     c?.toBlob(b => { if (b) b.arrayBuffer().then(a => call('app:saveFile', `${tab.item.name.replace(/[^\w.-]+/g, '_')}.png`, new Uint8Array(a))).then(f => { if (f) toast(L(`Guardado en ${f}`, `Saved to ${f}`)); }).catch(fail); });
   };
-  return <div className="deskbar" role="toolbar">
+  return <><DriveVeil tab={tab} /><div className="deskbar" role="toolbar">
     <IconBtn label={L('Enviar teclas', 'Send keys')} onClick={e => menu(e, keys)}><Keyboard size={15} /></IconBtn>
     <IconBtn label={L('Ajustar a la ventana', 'Fit to window')} on={scale === 'fit'} onClick={() => setScale('fit')}><Shrink size={15} /></IconBtn>
     <IconBtn label={L('Resolución dinámica', 'Dynamic resolution')} on={scale === 'dynamic'} onClick={() => setScale('dynamic')}><Scan size={15} /></IconBtn>
@@ -28,7 +32,7 @@ export function DesktopBar({ tab, scale, setScale, shot, keys, children, wall }:
     <IconBtn label={L('Captura de pantalla', 'Screenshot')} onClick={snap}><Camera size={15} /></IconBtn>
     {!wall && <AiButton tab={tab} />}
     <IconBtn label={L('Pantalla completa', 'Full screen')} on={zen || !!wall} onClick={() => { if (wall) wall(); else if (zen) void document.exitFullscreen(); else document.documentElement.requestFullscreen().then(() => { set({ zen: true }); void (navigator as { keyboard?: { lock?(): Promise<void> } }).keyboard?.lock?.().catch(() => {}); }, fail); }}><Maximize size={15} /></IconBtn>
-  </div>;
+  </div></>;
 }
 
 export function SessionCover({ tab, native }: { tab: Tab; native?: boolean }) {

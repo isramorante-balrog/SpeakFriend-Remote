@@ -88,6 +88,8 @@ export interface ConnOptions {
   autoRecord?: boolean;
   /** This person allows sending what they choose from this connection to an AI. Off unless asked for, and never shared. */
   ai?: boolean;
+  /** This person lets Claude use the mouse and keyboard of this desktop, in tasks they start. Off unless asked for, and never shared. */
+  aiDrive?: boolean;
   /** Forbids it here and in everything inside. It wins over any permission and travels with shared lists. */
   aiOff?: boolean;
   // web
@@ -186,6 +188,8 @@ export interface AiConfig {
   cap: number;
   /** What this app worked out from the prices it knows. The bill of the provider is the one that counts. */
   spent: { month: string; usd: number };
+  /** How the last task on a desktop was set up. */
+  drive: Omit<DriveStart, 'itemId' | 'tab' | 'task'>;
   at: number;
 }
 /** A document of the project that goes with every question while it is on. The UI receives the size and not the text. */
@@ -206,11 +210,20 @@ export interface AiChat { id: string; updatedAt: number; createdAt: number; scop
 export interface AiChatInfo { id: string; title: string; scope: string; where: string; updatedAt: number; count: number; /** Rough tokens that each new question sends again. */ tokens: number; provider?: AiProvider }
 /** An open session, as each window tells the app. */
 export interface AiTab { id: string; item: string; as: Protocol; state: string }
-export interface AiPlace { allowed: 'yes' | 'off' | 'banned' | 'unsaved'; /** What forbids it. */ by?: string; project?: string; chats: AiChatInfo[] }
+export interface AiPlace { allowed: 'yes' | 'off' | 'banned' | 'unsaved'; /** What forbids it. */ by?: string; drive: 'yes' | 'off' | 'banned' | 'unsaved'; project?: string; chats: AiChatInfo[] }
 export interface AiAsk { itemId: string; /** Missing starts a new conversation. */ chatId?: string; question: string; attach: AiAttach[]; image?: Uint8Array; imageType?: 'image/png' | 'image/jpeg'; provider: AiProvider }
 export interface AiPreview { to: string; model: string; text: string; tokens: { rules: number; chat: number; now: number }; /** Dollars, or nothing when the price of the model is not known. */ usd?: number; masked: number; images: number; /** The old part gets summarised first, with one more request. */ summary: boolean; /** Who answered before, when it is not the same. */ before?: AiProvider }
 
-export interface HistoryEntry { at: number; itemId: string; name: string; protocol: Protocol; host: string; ok: boolean; detail?: string; /** Empty for a connection. */ action?: 'transfer' | 'command' | 'script' | 'export' | 'reveal' | 'record' | 'print' | 'team' | 'ai'; /** How long it lasted, in milliseconds. */ ms?: number }
+/** A task for Claude on a desktop. "ask" approves each group of actions; "alone" only what has consequences. */
+export interface DriveStart { itemId: string; /** Where the session is open. */ tab: string; task: string; model: string; mode: 'ask' | 'alone'; steps: number; minutes: number; /** Dollars. 0 has no limit. */ usd: number }
+/** One action, with the names and fields of the computer tool of Claude. */
+export interface DriveCall { name: string; input: { coordinate?: [number, number]; start_coordinate?: [number, number]; text?: string; repeat?: number; duration?: number; scroll_direction?: 'up' | 'down' | 'left' | 'right'; scroll_amount?: number; region?: [number, number, number, number] } }
+export interface DriveDone { text?: string; image?: Uint8Array; type?: 'image/png' | 'image/jpeg'; error?: string; /** The session is not there any more. */ gone?: boolean }
+export interface DriveLine { at: number; kind: 'you' | 'claude' | 'think' | 'do' | 'yes' | 'no'; text: string; call?: DriveCall }
+export interface DriveAsk { kind: 'step' | 'script' | 'risky' | 'permission' | 'takeover' | 'question' | 'limit' | 'retry'; text: string; calls?: DriveCall[] }
+export interface DriveView { tab: string; /** The app of this computer that drives, when it is not the panel. */ who?: string; status: 'working' | 'waiting' | 'done' | 'stopped' | 'error'; paused: boolean; step: number; steps: number; usd: number; limit: number; /** Every request had a known price. */ priced: boolean; ask?: DriveAsk; log: DriveLine[]; error?: string; /** Takes another task and remembers this one. */ more?: boolean }
+
+export interface HistoryEntry { at: number; itemId: string; name: string; protocol: Protocol; host: string; ok: boolean; detail?: string; /** Empty for a connection. */ action?: 'transfer' | 'command' | 'script' | 'export' | 'reveal' | 'record' | 'print' | 'team' | 'ai' | 'control'; /** How long it lasted, in milliseconds. */ ms?: number }
 export const HISTORY_MAX = 5000;
 
 export interface Settings {
@@ -237,7 +250,7 @@ export const DEFAULT_SETTINGS: Settings = {
   confirmMultilinePaste: true, scrollback: 10000, autoLockMinutes: 0, hostKeyPolicy: 'ask', confirmClose: true, sshMonitor: true, checkUpdates: true, keepAwake: false, recordAll: false, recordDays: 0,
 };
 
-export const DEFAULT_AI: AiConfig = { provider: 'claude', models: { claude: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gemini-3.5-flash-lite', local: '' }, keys: {}, localUrl: 'http://127.0.0.1:11434/v1', terminal: false, cap: 5, spent: { month: '', usd: 0 }, at: 0 };
+export const DEFAULT_AI: AiConfig = { provider: 'claude', models: { claude: 'claude-haiku-5-5', openai: 'gpt-6-luna', gemini: 'gemini-3.5-flash-lite', local: '' }, keys: {}, localUrl: 'http://127.0.0.1:11434/v1', terminal: false, cap: 5, spent: { month: '', usd: 0 }, drive: { model: 'claude-sonnet-5-6', mode: 'ask', steps: 40, minutes: 15, usd: 0.5 }, at: 0 };
 
 export interface Doc {
   items: Item[];
@@ -288,6 +301,7 @@ export type PromptReq =
   /** Another app of this computer asks to see a session, or to type a command in it. */
   | { type: 'aiRead'; tab: string; name: string; who: string }
   | { type: 'aiWrite'; tab: string; name: string; who: string; text: string }
+  | { type: 'aiDrive'; tab: string; name: string; who: string; text: string; mode: 'ask' | 'alone' }
   | { type: 'interactive'; host: string; title: string; prompts: { prompt: string; echo: boolean }[] };
 export type PromptRes = null | { ok?: true; trust?: 'once' | 'always'; username?: string; password?: string; answers?: string[]; text?: string; image?: Uint8Array; imageType?: 'image/png' | 'image/jpeg'; /** Nothing to read. */ empty?: true };
 
@@ -442,6 +456,15 @@ export interface Rpc {
   /** Ends with the conversation as it was saved. The text arrives meanwhile as "ai" events. */
   'ai:ask': (run: string, q: AiAsk) => AiChat;
   'ai:stop': (run: string) => void;
+  /** Ends when the task ends, whatever way. What happens meanwhile arrives as "pilot" events. */
+  'pilot:start': (run: string, q: DriveStart) => void;
+  /** Dollars that some steps cost, or nothing when the price is not known. */
+  'pilot:cost': (model: string, steps: number) => number | null;
+  'pilot:stop': (run: string) => void;
+  'pilot:drop': (run: string) => void;
+  'pilot:pause': (run: string, on: boolean) => void;
+  'pilot:say': (run: string, ok: boolean, text?: string) => void;
+  'pilot:did': (run: string, seq: number, d: DriveDone) => void;
   /** Turns on or off the way in for Claude Desktop and the like. Without a value it only tells. */
   'ai:link': (on?: boolean) => { on: boolean; program: string };
   'ai:bundle': () => string | null;
@@ -470,6 +493,9 @@ export interface Events {
   'handoff': [];
   'web': [s: WebAccess];
   'ai': [run: string, text: string];
+  'pilot': [run: string, v: DriveView];
+  /** Asks the window to do one thing on the desktop. It answers with "pilot:did". */
+  'pilot:do': [run: string, seq: number, c: DriveCall];
   'update': [s: UpdateState];
 }
 

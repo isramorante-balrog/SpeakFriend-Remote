@@ -1,7 +1,7 @@
 {
   "name": "rdp-manager-pro",
   "productName": "SpeakFriend Remote",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Free and open source multi-protocol remote connection manager: RDP, Azure Virtual Desktop, VNC, SSH, Telnet, serial, SFTP, FTP/FTPS, S3, SMB.",
   "license": "MIT",
   "author": {
@@ -70,7 +70,7 @@
     "postinstall": "node scripts/postinstall.mjs",
     "test:browser": "node test/e2e/browser.mjs",
     "test:update": "node test/e2e/update.mjs",
-    "test:ai": "node test/e2e/ai.mjs && node test/e2e/link.mjs"
+    "test:ai": "node test/e2e/ai.mjs && node test/e2e/link.mjs && node test/e2e/drive.mjs"
   },
   "desktopName": "rdp-manager-pro.desktop"
 }

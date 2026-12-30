@@ -4,13 +4,14 @@ import type { PromptReq, PromptRes } from '../../shared/types.ts';
 import { call, L } from '../bridge.ts';
 import { closeModal, get, set, type Modal } from '../store.ts';
 import { Check, Dialog, Field } from '../ui/kit.tsx';
-import { LinkDialog } from './Link.tsx';
+import { DriveDialog, LinkDialog } from './Link.tsx';
 
 export function PromptDialog({ id, req }: { id: string; req: PromptReq }) {
   const [user, setUser] = useState(req.type === 'credentials' ? req.username : ''), [pw, setPw] = useState(''), [ans, setAns] = useState<string[]>(req.type === 'interactive' ? req.prompts.map(() => '') : []), [keep, setKeep] = useState(true);
   const done = (r: PromptRes) => { set({ prompts: get().prompts.filter(p => p.id !== id) }); void call('prompt:answer', id, r); };
   const cancel = <button type="button" onClick={() => done(null)}>{L('Cancelar', 'Cancel')}</button>;
   if (req.type === 'aiRead' || req.type === 'aiWrite') return <LinkDialog key={id} req={req} done={done} />;
+  if (req.type === 'aiDrive') return <DriveDialog key={id} req={req} done={done} />;
   if (req.type === 'trust') {
     const changed = !!req.previous;
     return <Dialog title={changed ? L('La identidad del servidor cambió', 'The server identity changed') : L('¿Confías en este servidor?', 'Do you trust this server?')} onClose={() => done(null)} onSubmit={() => done({ trust: keep ? 'always' : 'once' })} foot={<><i />{cancel}<button className={changed ? 'danger' : 'primary'}>{changed ? L('Confiar en la nueva', 'Trust the new one') : L('Confiar y conectar', 'Trust and connect')}</button></>}>

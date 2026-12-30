@@ -76,14 +76,14 @@ export async function* events(body: ReadableStream<Uint8Array>): AsyncGenerator<
   } finally { rd.cancel().catch(() => {}); }
 }
 
-const base64 = (d: Uint8Array): string => Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString('base64');
+export const base64 = (d: Uint8Array): string => Buffer.from(d.buffer, d.byteOffset, d.byteLength).toString('base64');
 
-function claude(t: Target, f: Fetch): Anthropic {
+export function claude(t: Target, f: Fetch, maxRetries = 1): Anthropic {
   // Everything is explicit, so keys and addresses in the environment of this computer change nothing.
-  return new Anthropic({ apiKey: t.key, authToken: null, baseURL: t.url, maxRetries: 1, fetch: (u, i) => f(typeof u === 'string' ? u : u instanceof URL ? u.href : u.url, { ...i, redirect: 'error', credentials: 'omit' } as RequestInit) });
+  return new Anthropic({ apiKey: t.key, authToken: null, baseURL: t.url, maxRetries, fetch: (u, i) => f(typeof u === 'string' ? u : u instanceof URL ? u.href : u.url, { ...i, redirect: 'error', credentials: 'omit' } as RequestInit) });
 }
 /** The models that may decline a request and let another one answer it. */
-const SPARE = /^claude-(?:fable-5|opus-5|sonnet-5-[56])/;
+export const SPARE = /^claude-(?:fable-5|opus-5|sonnet-5-[56])/;
 
 async function askClaude(t: Target, system: string, turns: Turn[], f: Fetch, signal: AbortSignal, on: (s: string) => void): Promise<Answer> {
   try {
@@ -98,7 +98,7 @@ async function askClaude(t: Target, system: string, turns: Turn[], f: Fetch, sig
     return { text, model: m.model, in: u.input_tokens + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), out: u.output_tokens, read: u.cache_read_input_tokens ?? 0, wrote: u.cache_creation_input_tokens ?? 0, end: m.stop_reason === 'refusal' ? 'refused' : m.stop_reason === 'max_tokens' ? 'length' : undefined };
   } catch (e) { throw signal.aborted ? e : claudeError(e, t); }
 }
-const claudeError = (e: unknown, t: Target): Error => {
+export const claudeError = (e: unknown, t: Target): Error => {
   if (e instanceof Anthropic.APIConnectionError) return new Error(`AI_NET: ${new URL(t.url).host}`, { cause: e });
   if (e instanceof Anthropic.APIError) { const b = e.error as { error?: { message?: string } } | undefined; return failed(typeof e.status === 'number' ? e.status : 500, b?.error?.message ?? e.message); }
   return e instanceof Error ? e : new Error(String(e));

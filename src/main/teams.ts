@@ -20,7 +20,7 @@ export interface TeamKept extends Team { head?: Head; gone?: Record<string, numb
 const KDF = { N: 32768, r: 8, p: 1 }, MAX = 64 << 20;
 export const rootOf = (team: string): string => `team:${team}`;
 /** Options that reach into this computer. Another member never decides them. */
-const LOCAL: (keyof ConnOptions)[] = ['drives', 'localPath', 'rdpMic', 'rdpPrinter', 'agentForward', 'autoRecord', 'autoLog', 'ai'];
+const LOCAL: (keyof ConnOptions)[] = ['drives', 'localPath', 'rdpMic', 'rdpPrinter', 'agentForward', 'autoRecord', 'autoLog', 'ai', 'aiDrive'];
 
 const b64 = (b: Buffer) => b.toString('base64'), raw = (s: string) => Buffer.from(s, 'base64');
 const pub = (s: string) => createPublicKey({ key: raw(s), format: 'der', type: 'spki' }), priv = (s: string) => createPrivateKey({ key: raw(s), format: 'der', type: 'pkcs8' });

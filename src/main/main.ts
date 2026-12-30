@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { avdIds, type AiProvider, HISTORY_MAX, newItem, parseQuick, uid, type Clip, type Credential, type Doc, type Handoff, type HistoryEntry, type Item, type PromptReq, type PromptRes, type Rpc, type VaultStatus } from '../shared/types.ts';
 import { checkUrl } from './ai.ts';
 import { Assistant } from './assistant.ts';
+import { costOf, Pilot } from './pilot.ts';
 import { Bulk } from './bulk.ts';
 import { emit, errText, type Ctx, type Peer } from './context.ts';
 import { driveName, Drives } from './drives.ts';
@@ -129,7 +130,10 @@ const assistant = new Assistant({
   doc: need, find, commit: () => commit(), log: e => { log(e); later(); }, fetch: (u, i) => enet.fetch(u, i),
   home: app.isPackaged ? undefined : process.env.RMP_AI_HOME,
 });
+const pilot = new Pilot({ doc: need, find, commit: () => commit(), log: e => { log(e); later(); }, fetch: (u, i) => enet.fetch(u, i) }, assistant);
 const link = new Link({
+  drives: id => !!vault.doc && assistant.drives(id) === 'yes', pilot,
+  setup: () => need().ai.drive,
   dir: app.getPath('userData'), server: path.join(import.meta.dirname, '../link/index.cjs'),
   allowed: id => !!vault.doc && assistant.place(id).allowed === 'yes', find: id => id === 'local' ? localItem() : find(id), mask: t => assistant.mask(t).text,
   log: (i, ok, detail) => { log({ itemId: i.id, name: i.name, protocol: i.protocol, host: i.host, ok, detail, action: 'ai' }); later(); },
@@ -188,7 +192,7 @@ let idle: NodeJS.Timeout | undefined, looking: NodeJS.Timeout | undefined;
 async function lock(): Promise<void> {
   clearInterval(idle); clearInterval(looking);
   unwatchFile(vault.file);
-  link.stop(); assistant.closeAll(); bulk.closeAll(); recorder.closeAll(); secrets.forget();
+  link.stop(); pilot.closeAll(); assistant.closeAll(); bulk.closeAll(); recorder.closeAll(); secrets.forget();
   terms.closeAll(); files.closeAll(); tunnels.stopAll(); gateway.closeAll(); drives.closeAll();
   for (const p of prompts.values()) p.done(null);
   prompts.clear(); temp.clear();
@@ -694,6 +698,17 @@ function wire(): void {
   });
   handle('ai:ask', (p, run, q) => assistant.ask(p, run, q));
   handle('ai:stop', (_p, run) => assistant.stop(run));
+  handle('pilot:start', async (p, run, q) => {
+    const a = need().ai;
+    a.drive = { model: q.model, mode: q.mode, steps: q.steps, minutes: q.minutes, usd: q.usd }; a.at = Date.now();
+    await pilot.start(p, run, q);
+  });
+  handle('pilot:cost', (_p, model, steps) => costOf(model, steps) ?? null);
+  handle('pilot:stop', (p, run) => pilot.stop(p, run));
+  handle('pilot:drop', (p, run) => pilot.drop(p, run));
+  handle('pilot:pause', (p, run, on) => pilot.pause(p, run, on));
+  handle('pilot:say', (p, run, ok, t) => pilot.say(p, run, ok, t));
+  handle('pilot:did', (p, run, seq, d) => pilot.did(p, run, seq, d));
   handle('ai:link', async (_p, on) => { need(); if (on !== undefined) await link.set(on); return { on: link.on, program: link.program }; });
   handle('ai:bundle', async p => {
     const f = await saveAs(p, 'speakfriend-remote.mcpb', await fs.readFile(path.join(import.meta.dirname, '../link/speakfriend-remote.mcpb')));
@@ -728,7 +743,7 @@ const CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src
 
 /** Ends everything a window or browser tab had open. */
 function leave(p: Peer): void {
-  link.closeFor(p); assistant.closeFor(p); bulk.closeFor(p); recorder.closeFor(p); printer.closeFor(p); micFor.delete(p);
+  link.closeFor(p); pilot.closeFor(p); assistant.closeFor(p); bulk.closeFor(p); recorder.closeFor(p); printer.closeFor(p); micFor.delete(p);
   terms.closeFor(p); files.closeFor(p); drives.closeFor(p); pickup.closeFor(p);
   awake.delete(p); stayAwake();
   for (const [k, x] of prompts) if (x.to === p) { x.done(null); prompts.delete(k); }

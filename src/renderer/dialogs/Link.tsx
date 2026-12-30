@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Sparkles } from 'lucide-react';
 import type { AiTab, PromptReq, PromptRes } from '../../shared/types.ts';
 import { call, explain, L } from '../bridge.ts';
-import { act, ATTACH_MAX, eyes, fail, show, toast, useStore, type AiImage } from '../store.ts';
+import { act, ATTACH_MAX, eyes, fail, show, set, toast, useStore, type AiImage } from '../store.ts';
 import { Check, Dialog, Field } from '../ui/kit.tsx';
 import { Cover } from '../views/AiPanel.tsx';
+import { appName } from '../views/DrivePanel.tsx';
 import { slim, tidy } from '../views/look.tsx';
 
 /** Claude Desktop refuses answers above 1 MB, counting the base64. */
@@ -20,7 +21,7 @@ export function OpenTabs(): null {
 /** Claude Desktop, or another app of this computer, wants to see a session or type in it. Nothing goes without a yes here. */
 export function LinkDialog({ req, done }: { req: Extract<PromptReq, { type: 'aiRead' | 'aiWrite' }>; done: (r: PromptRes) => void }) {
   const [text, setText] = useState<string>(), [image, setImage] = useState<AiImage>(), [masked, setMasked] = useState(0), [err, setErr] = useState(''), [cover, setCover] = useState(false), [typing, setTyping] = useState(false), once = useRef(false), refuse = useRef<HTMLButtonElement>(null);
-  const who = req.who === 'claude-ai' ? 'Claude Desktop' : /^codex/i.test(req.who) ? 'ChatGPT / Codex' : req.who || L('Otra aplicación', 'Another app'), read = req.type === 'aiRead';
+  const who = appName(req.who), read = req.type === 'aiRead';
   useEffect(() => {
     if (!read || once.current) return;
     once.current = true;
@@ -53,12 +54,22 @@ export function LinkDialog({ req, done }: { req: Extract<PromptReq, { type: 'aiR
   </Dialog>{cover && image && <Cover image={image} close={() => setCover(false)} save={i => { slim(i, PICTURE).then(setImage, fail); setCover(false); }} />}</>;
 }
 
+/** Another app wants to use a desktop for one task. */
+export function DriveDialog({ req, done }: { req: Extract<PromptReq, { type: 'aiDrive' }>; done: (r: PromptRes) => void }) {
+  const [mode, setMode] = useState(req.mode), who = appName(req.who);
+  return <Dialog title={L('¿Dejar que controle este equipo?', 'Let it control this computer?')} onClose={() => done(null)} onSubmit={() => { show(req.tab); set({ ai: true, drive: true }); done({ ok: true, text: mode }); }} foot={<><i /><button type="button" autoFocus onClick={() => done(null)}>{L('No permitir', 'Do not allow')}</button><button className="danger">{L('Permitir esta tarea', 'Allow this task')}</button></>}>
+    <div className="trust"><Sparkles size={26} /><p><b>{who}</b> {L('quiere usar el ratón y el teclado de', 'wants to use the mouse and keyboard of')} <b>{req.name}</b> {L('para esta tarea:', 'for this task:')}</p></div>
+    <pre className="notes">{req.text}</pre>
+    <Field label={L('Permiso', 'Permission')}><select value={mode} onChange={e => setMode(e.target.value as typeof mode)}><option value="ask">{L('Apruebo cada paso', 'I approve each step')}</option><option value="alone">{L('Sigue solo', 'It goes on alone')}</option></select></Field>
+    <p className="hint">{L('Las capturas de la pantalla completa salen hacia el servicio de esa aplicación, con las claves que estén a la vista. Puedes pausar tocando el escritorio, o detenerlo cuando quieras.', 'Pictures of the whole screen go to the service of that app, with any secrets in view. You can pause it by touching the desktop, or stop it at any time.')}</p></Dialog>;
+}
+
 export function LinkSettings() {
   const [on, setOn] = useState(false), [program, setProgram] = useState('');
   useEffect(() => { call('ai:link').then(l => { setProgram(l.program); setOn(l.on); }, fail); }, []);
   const quoted = `"${program}"`, lines: [string, string][] = [[L('ChatGPT y otras: comando', 'ChatGPT and others: command'), `node ${quoted}`], ['Codex CLI', `codex mcp add speakfriend -- node ${quoted}`], ['GitHub Copilot CLI', `copilot mcp add speakfriend -- node ${quoted}`], ['Gemini CLI', `gemini mcp add -s user speakfriend node ${quoted}`], ['Claude Code', `claude mcp add --scope user speakfriend -- node ${quoted}`]];
   return <fieldset className="link"><h3>{L('Claude Desktop y otras aplicaciones', 'Claude Desktop and other apps')}</h3>
-    <p className="hint">{L('Con tu suscripción de Claude o ChatGPT, sin clave de API. La IA puede pedir ver una sesión permitida o proponer un comando, y tú apruebas cada vez en esta ventana.', 'With your Claude or ChatGPT subscription, without an API key. The AI can ask to see an allowed session or suggest a command, and you approve each time in this window.')}</p>
+    <p className="hint">{L('Con tu suscripción de Claude o ChatGPT, sin clave de API. La IA puede pedir ver una sesión permitida, proponer un comando o controlar un escritorio que lo permita, y tú apruebas en esta ventana.', 'With your Claude or ChatGPT subscription, without an API key. The AI can ask to see an allowed session, suggest a command or control a desktop that allows it, and you approve in this window.')}</p>
     <Check label={L('Dejar que otras aplicaciones de este equipo lo pidan', 'Let other apps on this computer ask')} value={on} onChange={v => { call('ai:link', v).then(l => setOn(l.on), fail); }} />
     {on && <><div className="row"><button type="button" onClick={act(async () => { if (await call('ai:bundle')) toast(L('Extensión guardada', 'Extension saved')); })}>{L('Guardar extensión para Claude Desktop', 'Save extension for Claude Desktop')}</button></div>
       <p className="hint">{L('En Claude Desktop abre Ajustes, Extensiones, y arrastra ahí el archivo.', 'In Claude Desktop open Settings, Extensions, and drag the file there.')}</p>
